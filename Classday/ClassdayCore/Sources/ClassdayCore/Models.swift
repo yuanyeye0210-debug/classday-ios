@@ -210,16 +210,32 @@ public struct GradeScheme: Codable, Equatable, Hashable, Sendable {
     public var branches: [[GradeTerm]]
     /// 每个分项的最低分要求：达不到即这门课直接不合格（例如「考试需 8/20」）。
     public var minimums: [String: Double]
+    /// 总成绩及格线（为空时按默认规则：20 分制取 10，其余取 scale * 0.6）。
+    public var passingScore: Double?
+    /// AI 识别或手动整理的一句话规则说明。
+    public var ruleSummary: String?
 
-    public init(scale: Double = 100, components: [GradeComponent] = [], scores: [String: Double] = [:], branches: [[GradeTerm]] = [], minimums: [String: Double] = [:]) {
+    public init(
+        scale: Double = 100,
+        components: [GradeComponent] = [],
+        scores: [String: Double] = [:],
+        branches: [[GradeTerm]] = [],
+        minimums: [String: Double] = [:],
+        passingScore: Double? = nil,
+        ruleSummary: String? = nil
+    ) {
         self.scale = scale
         self.components = components
         self.scores = scores
         self.branches = branches
         self.minimums = minimums
+        self.passingScore = passingScore
+        self.ruleSummary = ruleSummary
     }
 
-    private enum CodingKeys: String, CodingKey { case scale, components, scores, branches, minimums }
+    private enum CodingKeys: String, CodingKey {
+        case scale, components, scores, branches, minimums, passingScore, ruleSummary
+    }
 
     /// 手写解码：字段缺失给默认值，规则结构以后加字段也不炸旧存档。
     public init(from decoder: Decoder) throws {
@@ -229,8 +245,16 @@ public struct GradeScheme: Codable, Equatable, Hashable, Sendable {
             components: try container.decodeIfPresent([GradeComponent].self, forKey: .components) ?? [],
             scores: try container.decodeIfPresent([String: Double].self, forKey: .scores) ?? [:],
             branches: try container.decodeIfPresent([[GradeTerm]].self, forKey: .branches) ?? [],
-            minimums: try container.decodeIfPresent([String: Double].self, forKey: .minimums) ?? [:]
+            minimums: try container.decodeIfPresent([String: Double].self, forKey: .minimums) ?? [:],
+            passingScore: try container.decodeIfPresent(Double.self, forKey: .passingScore),
+            ruleSummary: try container.decodeIfPresent(String.self, forKey: .ruleSummary)
         )
+    }
+
+    /// 当前有效的总分及格线。
+    public var effectivePassingScore: Double {
+        if let p = passingScore, p.isFinite, p > 0, p <= scale { return p }
+        return scale <= 20.0001 ? scale * 0.5 : scale * 0.6
     }
 
     /// 一条候选算法的值；任一分项还没录分（或分项已被删）返回 nil，不参与取最高。

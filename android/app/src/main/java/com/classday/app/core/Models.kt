@@ -111,7 +111,18 @@ data class GradeScheme(
     val branches: List<List<GradeTerm>> = emptyList(),
     /** 每个分项的最低分要求：达不到即这门课直接不合格（例如「考试需 8/20」）。 */
     val minimums: Map<String, Double> = emptyMap(),
+    /** 总成绩及格线（为空时按默认规则：20 分制取 10，其余取 scale * 0.6）。 */
+    val passingScore: Double? = null,
+    /** AI 识别或手动整理的一句话规则说明。 */
+    val ruleSummary: String? = null,
 ) {
+    val effectivePassingScore: Double
+        get() {
+            val p = passingScore
+            if (p != null && p.isFinite() && p > 0.0 && p <= scale) return p
+            return if (scale <= 20.0001) scale * 0.5 else scale * 0.6
+        }
+
     fun value(branch: List<GradeTerm>): Double? {
         if (branch.isEmpty()) return null
         var total = 0.0
@@ -177,6 +188,10 @@ data class Course(
     val gradeScheme: GradeScheme? = null,
     /** 班级/教学班，列表里显示在课程名下面；可为空。 */
     val className: String = "",
+    /** 英文课程名（可选）。 */
+    val nameEN: String? = null,
+    /** 中文课程名（可选）。 */
+    val nameZH: String? = null,
 ) {
     fun normalized(): Course = copy(id = id.uppercase(), weeks = weeks.toSet().sorted(), meetings = meetings.map { it.copy(id = it.id.uppercase()) })
 }

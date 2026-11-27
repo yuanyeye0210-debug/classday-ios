@@ -521,27 +521,54 @@ object GradeSchemeParser {
         if (names.isEmpty()) return null
         val components = names.mapIndexed { index, name -> GradeComponent("ai-$index", name) }
         val idByName = components.associate { it.name to it.id }
+        val idByLower = components.associate { it.name.lowercase() to it.id }
         val branches = mutableListOf<List<GradeTerm>>()
         for (raw in result.branches) {
-            val known = raw.filter { idByName.containsKey(it.component) }
-            val sum = known.sumOf { it.weight }
-            val divisor = if (sum > 1.5) 100.0 else 1.0
-            val terms = known.mapNotNull { term ->
-                val id = idByName[term.component] ?: return@mapNotNull null
-                GradeTerm(id, term.weight / divisor)
+            val resolved = raw.mapNotNull { term ->
+                val trimmed = term.component.trim()
+                val id = idByName[trimmed] ?: idByLower[trimmed.lowercase()] ?: return@mapNotNull null
+                id to term.weight
             }
+            val sum = resolved.sumOf { it.second }
+            val divisor = if (sum > 1.5) 100.0 else 1.0
+            val terms = resolved.map { (id, weight) -> GradeTerm(id, weight / divisor) }
             if (terms.isNotEmpty()) branches += terms
         }
         if (branches.isEmpty()) {
             branches += components.map { GradeTerm(it.id, 1.0 / components.size) }
         }
         val scale = if (result.scale in 10.0..1000.0) result.scale else 100.0
-        return GradeScheme(scale, components, emptyMap(), branches)
+        val parsedMinimums = buildMap {
+            for ((rawName, value) in result.minimums) {
+                if (!value.isFinite() || value <= 0.0 || value > scale) continue
+                val trimmed = rawName.trim()
+                val id = idByName[trimmed] ?: idByLower[trimmed.lowercase()] ?: continue
+                put(id, value)
+            }
+        }
+        val passing = result.passingScore?.takeIf { it.isFinite() && it > 0.0 && it <= scale }
+        val summary = result.summary?.trim()?.takeIf { it.isNotEmpty() }
+        return GradeScheme(
+            scale = scale,
+            components = components,
+            scores = emptyMap(),
+            branches = branches,
+            minimums = parsedMinimums,
+            passingScore = passing,
+            ruleSummary = summary,
+        )
     }
 
     @kotlinx.serialization.Serializable
     private data class AiTerm(val component: String, val weight: Double)
 
     @kotlinx.serialization.Serializable
-    private data class AiGrade(val scale: Double = 100.0, val components: List<String> = emptyList(), val branches: List<List<AiTerm>> = emptyList())
+    private data class AiGrade(
+        val scale: Double = 100.0,
+        val components: List<String> = emptyList(),
+        val branches: List<List<AiTerm>> = emptyList(),
+        val passingScore: Double? = null,
+        val summary: String? = null,
+        val minimums: Map<String, Double> = emptyMap(),
+    )
 }

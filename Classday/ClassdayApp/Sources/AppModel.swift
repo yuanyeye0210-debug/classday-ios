@@ -343,23 +343,18 @@ final class AppModel {
         }
     }
 
-    /// 课程名语言：false = 中文（默认），true = 英文（缺英文名时退回中文）。
-    /// @Observable 只跟踪存储属性，所以这里用存储属性 + didSet 持久化。
-    var usesEnglishCourseNames: Bool = UserDefaults.standard.bool(forKey: "classday.names.english") {
-        didSet { UserDefaults.standard.set(usesEnglishCourseNames, forKey: "classday.names.english") }
-    }
-
-    /// 视图里统一用这个名字：中文模式显示中文名（有填就用），英文模式显示英文名。
+    /// 视图里统一用课程自身当前设置的显示名称；仅当主名称为空时回退双语别名。
     func displayName(_ course: Course) -> String { resolvedName(course) }
 
     private func resolvedName(_ course: Course) -> String {
         func clean(_ value: String?) -> String {
             (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let en = clean(course.nameEN)
+        let main = clean(course.name)
+        if !main.isEmpty { return main }
         let zh = clean(course.nameZH)
-        if usesEnglishCourseNames { return en.isEmpty ? (zh.isEmpty ? course.name : zh) : en }
-        return zh.isEmpty ? course.name : zh
+        if !zh.isEmpty { return zh }
+        return clean(course.nameEN)
     }
 
     /// 把课程名按当前语言替换后的 occurrences（其它字段不动）。
@@ -792,6 +787,29 @@ final class AppModel {
         ))
         banner = "本周这一节推迟 \(minutes) 分钟"
         persist(markUserEdited: true)
+    }
+
+    func isSessionCancelled(courseID: UUID, meetingID: UUID, week: Int) -> Bool {
+        document.overrides.contains {
+            $0.courseID == courseID && $0.meetingID == meetingID && $0.week == week && $0.kind == .cancelled
+        }
+    }
+
+    func setSessionCancelled(courseID: UUID, meetingID: UUID, week: Int, cancelled: Bool) {
+        if cancelled {
+            document = TimetableLibrary.overriding(document, with: OccurrenceOverride(
+                courseID: courseID, meetingID: meetingID, week: week, kind: .cancelled
+            ))
+        } else {
+            document = TimetableLibrary.clearingOverride(document, courseID: courseID, meetingID: meetingID, week: week)
+        }
+        persist(markUserEdited: true)
+    }
+
+    func cancelledOverrides(for courseID: UUID) -> [OccurrenceOverride] {
+        document.overrides
+            .filter { $0.courseID == courseID && $0.kind == .cancelled }
+            .sorted { $0.week < $1.week }
     }
 
     /// Applies per-meeting odd/even rules for freshly imported courses without

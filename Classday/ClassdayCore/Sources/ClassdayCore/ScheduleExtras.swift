@@ -2127,6 +2127,9 @@ public enum GradeSchemeParser {
         var scale: Double
         var components: [String]
         var branches: [[AITerm]]
+        var passingScore: Double?
+        var summary: String?
+        var minimums: [String: Double]?
     }
 
     /// 把视觉模型返回的文本解析成规则草稿；读不出规则返回 nil。
@@ -2146,21 +2149,46 @@ public enum GradeSchemeParser {
         guard !names.isEmpty else { return nil }
         let components = names.enumerated().map { GradeComponent(id: "ai-\($0.offset)", name: $0.element) }
         let idByName = Dictionary(uniqueKeysWithValues: components.map { ($0.name, $0.id) })
+        let idByLower = Dictionary(uniqueKeysWithValues: components.map { ($0.name.lowercased(), $0.id) })
         var branches: [[GradeTerm]] = []
         for rawBranch in result.branches {
-            let validWeightSum = rawBranch.filter { idByName[$0.component] != nil }.reduce(0.0) { $0 + $1.weight }
-            let divisor = validWeightSum > 1.5 ? 100.0 : 1.0
-            let terms = rawBranch.compactMap { term -> GradeTerm? in
-                guard let id = idByName[term.component] else { return nil }
-                return GradeTerm(componentID: id, weight: term.weight / divisor)
+            let resolvedTerms = rawBranch.compactMap { term -> (id: String, weight: Double)? in
+                let trimmed = term.component.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let id = idByName[trimmed] ?? idByLower[trimmed.lowercased()] else { return nil }
+                return (id, term.weight)
             }
+            let validWeightSum = resolvedTerms.reduce(0.0) { $0 + $1.weight }
+            let divisor = validWeightSum > 1.5 ? 100.0 : 1.0
+            let terms = resolvedTerms.map { GradeTerm(componentID: $0.id, weight: $0.weight / divisor) }
             if !terms.isEmpty { branches.append(terms) }
         }
         if branches.isEmpty {
             branches = [components.map { GradeTerm(componentID: $0.id, weight: 1.0 / Double(components.count)) }]
         }
         let scale = (result.scale >= 10 && result.scale <= 1000) ? result.scale : 100
-        return GradeScheme(scale: scale, components: components, scores: [:], branches: branches)
+        var parsedMinimums: [String: Double] = [:]
+        if let rawMinimums = result.minimums {
+            for (rawName, val) in rawMinimums where val.isFinite && val > 0 && val <= scale {
+                let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let id = idByName[trimmed] ?? idByLower[trimmed.lowercased()] {
+                    parsedMinimums[id] = val
+                }
+            }
+        }
+        let passing: Double? = {
+            guard let p = result.passingScore, p.isFinite, p > 0, p <= scale else { return nil }
+            return p
+        }()
+        let summary = result.summary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return GradeScheme(
+            scale: scale,
+            components: components,
+            scores: [:],
+            branches: branches,
+            minimums: parsedMinimums,
+            passingScore: passing,
+            ruleSummary: (summary?.isEmpty == false) ? summary : nil
+        )
     }
 }
 

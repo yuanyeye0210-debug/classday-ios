@@ -67,6 +67,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -1624,47 +1625,6 @@ private fun WeekJournalList(
     }
 }
 
-@Composable
-private fun FinalScorePanel(scheme: com.classday.app.core.GradeScheme, onSaveScores: (Map<String, String>) -> Unit) {
-    var editScores by remember { mutableStateOf(false) }
-    var scoreEntries by remember(scheme) { mutableStateOf(scheme.components.associate { it.id to scheme.scores[it.id]?.toString().orEmpty() }) }
-    var finalID by remember(scheme.components) { mutableStateOf("") }
-    var targetText by remember { mutableStateOf("80") }
-    Text("期末成绩预测", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
-    TextButton(onClick = { editScores = !editScores }) { Text(if (editScores) "收起分项成绩" else "录入 / 修改分项成绩") }
-    if (editScores) {
-        scheme.components.forEach { component ->
-            OutlinedTextField(scoreEntries[component.id].orEmpty(), { scoreEntries = scoreEntries + (component.id to it) },
-                label = { Text("${component.name}（满分 ${scheme.scale}）") }, modifier = Modifier.fillMaxWidth())
-        }
-        Text("空白保留原成绩，不会清除；保存后按已有算法更新总成绩，算法分项未齐全时保留原总成绩。试算要使用新成绩，请先保存。", fontSize = 12.sp)
-        Button(enabled = scoreEntries.values.any { it.isNotBlank() }, onClick = { onSaveScores(scoreEntries) }) { Text("保存分项成绩") }
-    }
-    Text("选择期末分项。先录全参与计算的其他分项成绩；有多条算法时按最容易达到的一条算。不改成绩，已录入的期末分数也不计入。", fontSize = 12.sp)
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        scheme.components.forEach { component ->
-            FilterChip(selected = finalID == component.id, onClick = { finalID = component.id }, label = { Text(component.name) })
-        }
-    }
-    OutlinedTextField(targetText, { targetText = it }, label = { Text("目标总分（百分制 0–100）") })
-    if (finalID.isNotEmpty()) {
-        fun answer(target: Double): String {
-            val result = com.classday.app.core.FinalScorePrediction.evaluate(scheme, finalID, target)
-            return when (result.status) {
-                com.classday.app.core.PredictionStatus.required -> "期末至少考 ${"%.2f".format(kotlin.math.ceil(result.minimum!! * 100) / 100)} 分（满分 ${"%.2f".format(scheme.scale).trimEnd('0').trimEnd('.')}，按 0.01 分向上取整）"
-                com.classday.app.core.PredictionStatus.alreadyReached -> "按当前规则，期末考 0 分也能达到这个目标"
-                com.classday.app.core.PredictionStatus.impossible -> "按当前规则，期末考满分也达不到这个目标"
-                com.classday.app.core.PredictionStatus.missingScores -> "请先录全参与计算的其他分项成绩（期末除外）"
-                com.classday.app.core.PredictionStatus.invalidRule -> "请检查满分、分项、成绩和每条算法的权重（同一条算法内按小数填，合计为 1，如 30% 写 0.3）"
-            }
-        }
-        Text("及格（总分 60%）：${answer(60.0)}")
-        val target = targetText.toDoubleOrNull()
-        Text(if (target == null || !target.isFinite() || target !in 0.0..100.0) "目标请输入 0–100" else "自定目标：${answer(target)}")
-        Text("结果只按加权规则试算，不含学校另设的期末最低分、四舍五入或补考限制；及格线请按学校实际要求核对。", fontSize = 12.sp)
-    }
-}
-
 private fun Modifier.alignIfPossible() = this
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1735,7 +1695,17 @@ private fun CourseDetailContent(
     var movePeriod by remember(item?.id) { mutableIntStateOf(item?.startPeriod ?: 1) }
     var showAddHomework by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
+    var showCancelSessions by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    if (showCancelSessions) {
+        CancelSessionsDialog(
+            model = model,
+            course = course,
+            initialMeetingId = item?.meetingID ?: course.meetings.firstOrNull()?.id,
+            onDismiss = { showCancelSessions = false },
+        )
+    }
 
     if (showAddHomework) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { showAddHomework = false }) {
@@ -2026,6 +1996,7 @@ private fun CourseDetailContent(
         }
 
         // Expandable / Full-screen Schedule Adjustments & Grade Prediction (preserves all capabilities)
+        // Expandable / Full-screen Schedule Adjustments & Grade Prediction
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2035,7 +2006,7 @@ private fun CourseDetailContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (showAdvanced) "收起调课与更多操作" else "调课、单双周与成绩试算",
+                text = if (showAdvanced) "收起调课与更多操作" else "调课、停课与成绩录入",
                 color = palette.secondary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
@@ -2050,9 +2021,28 @@ private fun CourseDetailContent(
 
         if (showAdvanced || !inSheet) {
             Spacer(Modifier.height(10.dp))
-            course.grade?.let { Text("成绩 $it", color = palette.ink, fontWeight = FontWeight.SemiBold) }
-            course.gradeScheme?.normalizedFinal?.let { Text("规则折合 ${"%.1f".format(it)}", color = palette.secondary, fontSize = 12.sp) }
-            course.gradeScheme?.let { FinalScorePanel(it) { entries -> model.saveGradeScores(course.id, entries) } }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    val gradeText = when {
+                        course.gradeScheme?.finalGrade != null ->
+                            "总成绩 ${"%.1f".format(course.gradeScheme.finalGrade)} / ${"%.0f".format(course.gradeScheme.scale)}"
+                        course.grade != null -> "总成绩 ${"%.1f".format(course.grade)}"
+                        course.gradeScheme != null -> "已设成绩构成 · 待填分"
+                        else -> "尚未录入成绩与构成"
+                    }
+                    Text(gradeText, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    course.gradeScheme?.normalizedFinal?.let {
+                        Text("折合百分制 ${"%.1f".format(it)}", color = palette.secondary, fontSize = 12.sp)
+                    }
+                }
+                Button(onClick = { model.open(Screen.GradePrediction(course.id)) }) {
+                    Text(if (course.gradeScheme == null && course.grade == null) "录入成绩" else "成绩管理")
+                }
+            }
 
             if (item != null) {
                 Row(
@@ -2063,6 +2053,13 @@ private fun CourseDetailContent(
                     Button(onClick = { model.delayThisWeek(item) }) { Text("推迟 10 分钟") }
                     TextButton(onClick = { model.clearThisWeek(item) }) { Text("恢复本周") }
                 }
+                Button(
+                    onClick = { showCancelSessions = true },
+                    modifier = Modifier.padding(top = 6.dp),
+                ) {
+                    val cancelCount = model.cancelledOverrides(course.id).size
+                    Text(if (cancelCount > 0) "设置某周某节不上（已设 $cancelCount 节）" else "设置某周某节不上")
+                }
                 Text("本周调课", fontWeight = FontWeight.Bold, color = palette.ink, modifier = Modifier.padding(top = 8.dp))
                 Stepper("星期 $moveWeekday", { moveWeekday = (moveWeekday - 1).coerceAtLeast(1) }, { moveWeekday = (moveWeekday + 1).coerceAtMost(7) })
                 Stepper("开始节次 $movePeriod", { movePeriod = (movePeriod - 1).coerceAtLeast(1) }, { movePeriod = (movePeriod + 1).coerceAtMost(model.document.semester.periods.size) })
@@ -2070,17 +2067,13 @@ private fun CourseDetailContent(
                     Button(onClick = { model.moveThisWeek(item, moveWeekday, movePeriod) }) { Text("只改本周") }
                     Button(onClick = { model.moveMeeting(item.courseID, item.meetingID, moveWeekday, movePeriod) }) { Text("调整整学期") }
                 }
-                Text("单双周", fontWeight = FontWeight.Bold, color = palette.ink, modifier = Modifier.padding(top = 8.dp))
-                val parity = model.document.scheduleContext.parity(item.meetingID)
-                Row {
-                    WeekParity.entries.forEach { option ->
-                        FilterChip(
-                            selected = parity == option,
-                            onClick = { model.setParity(item.meetingID, option) },
-                            label = { Text(option.title) },
-                            modifier = Modifier.padding(end = 6.dp),
-                        )
-                    }
+            } else {
+                Button(
+                    onClick = { showCancelSessions = true },
+                    modifier = Modifier.padding(top = 8.dp),
+                ) {
+                    val cancelCount = model.cancelledOverrides(course.id).size
+                    Text(if (cancelCount > 0) "设置某周某节不上（已设 $cancelCount 节）" else "设置某周某节不上")
                 }
             }
             Row(
@@ -2129,12 +2122,262 @@ private fun Stepper(label: String, minus: () -> Unit, plus: () -> Unit) {
 }
 
 @Composable
+private fun CancelSessionsDialog(
+    model: ClassdayModel,
+    course: Course,
+    initialMeetingId: String?,
+    onDismiss: () -> Unit,
+) {
+    val palette = rememberIosPalette()
+    val meetings = course.meetings.sortedWith(compareBy({ it.weekday }, { it.startPeriod }))
+    var selectedMeetingId by remember(course.id, initialMeetingId) {
+        mutableStateOf(initialMeetingId ?: meetings.firstOrNull()?.id.orEmpty())
+    }
+    val selectedMeeting = meetings.firstOrNull { it.id.equals(selectedMeetingId, ignoreCase = true) } ?: meetings.firstOrNull()
+    val weeks = course.weeks.toSet().sorted()
+    val overrides = model.cancelledOverrides(course.id)
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = palette.card),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 580.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("设置不上课的周与节次", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = palette.ink)
+                        Text(course.name, fontSize = 12.sp, color = palette.secondary)
+                    }
+                    TextButton(onClick = onDismiss) { Text("完成") }
+                }
+
+                if (meetings.size > 1) {
+                    Text("1. 选择哪一节课", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = palette.secondary)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        meetings.forEach { m ->
+                            val clocks = ScheduleCopy.clocks(m, model.document.semester)
+                            val timeStr = clocks?.let { ScheduleCopy.timeRange(it.first, it.second) } ?: "第${m.startPeriod}–${m.endPeriod}节"
+                            val count = overrides.count { it.meetingID.equals(m.id, ignoreCase = true) }
+                            val label = "${ScheduleCopy.weekdayName(m.weekday)} $timeStr" + if (count > 0) " ($count)" else ""
+                            FilterChip(
+                                selected = selectedMeeting?.id?.equals(m.id, ignoreCase = true) == true,
+                                onClick = { selectedMeetingId = m.id },
+                                label = { Text(label, fontSize = 12.sp) },
+                            )
+                        }
+                    }
+                } else if (selectedMeeting != null) {
+                    val clocks = ScheduleCopy.clocks(selectedMeeting, model.document.semester)
+                    val timeStr = clocks?.let { ScheduleCopy.timeRange(it.first, it.second) } ?: ""
+                    Text(
+                        "${ScheduleCopy.weekdayName(selectedMeeting.weekday)} 第${selectedMeeting.startPeriod}–${selectedMeeting.endPeriod}节 ${timeStr}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.ink,
+                    )
+                }
+
+                if (selectedMeeting != null) {
+                    Text("2. 点击周次切换「不上 / 正常上课」", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = palette.secondary)
+                    val rows = weeks.chunked(4)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rows.forEach { rowWeeks ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowWeeks.forEach { week ->
+                                    val cancelled = model.isSessionCancelled(course.id, selectedMeeting.id, week)
+                                    val dayDate = model.calendar.datesInWeek(week, model.document.semester).getOrNull(selectedMeeting.weekday - 1)
+                                    val dateText = dayDate?.let { "${it.monthValue}/${it.dayOfMonth}" } ?: ""
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (cancelled) Color(0xFFFFE5E5) else palette.elevated)
+                                            .border(
+                                                width = if (cancelled) 1.5.dp else 1.dp,
+                                                color = if (cancelled) Color(0xFFFF3B30) else palette.line,
+                                                shape = RoundedCornerShape(12.dp),
+                                            )
+                                            .clickable {
+                                                model.setSessionCancelled(course.id, selectedMeeting.id, week, !cancelled)
+                                            }
+                                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(
+                                                "第${week}周",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (cancelled) Color(0xFFD92D20) else palette.ink,
+                                            )
+                                            if (dateText.isNotEmpty()) {
+                                                Text(
+                                                    if (cancelled) "不上 · $dateText" else dateText,
+                                                    fontSize = 10.sp,
+                                                    color = if (cancelled) Color(0xFFD92D20) else palette.secondary,
+                                                )
+                                            } else if (cancelled) {
+                                                Text("不上", fontSize = 10.sp, color = Color(0xFFD92D20))
+                                            }
+                                        }
+                                    }
+                                }
+                                repeat(4 - rowWeeks.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (overrides.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("已设为不上的课（${overrides.size}）", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = palette.secondary)
+                        TextButton(onClick = {
+                            overrides.forEach { ov ->
+                                model.setSessionCancelled(course.id, ov.meetingID, ov.week, false)
+                            }
+                        }) { Text("全部恢复") }
+                    }
+                    overrides.forEach { ov ->
+                        val m = meetings.firstOrNull { it.id.equals(ov.meetingID, ignoreCase = true) }
+                        val desc = if (m != null) {
+                            "第 ${ov.week} 周 · ${ScheduleCopy.weekdayName(m.weekday)} 第${m.startPeriod}–${m.endPeriod}节"
+                        } else {
+                            "第 ${ov.week} 周"
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(desc, fontSize = 12.5.sp, color = palette.ink)
+                            TextButton(onClick = { model.setSessionCancelled(course.id, ov.meetingID, ov.week, false) }) {
+                                Text("恢复")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EditorPage(model: ClassdayModel, courseId: String?) {
     val existing = model.document.courses.firstOrNull { it.id.equals(courseId, true) }
     var course by remember { mutableStateOf(existing ?: model.blankCourse()) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var translating by remember { mutableStateOf(false) }
+    var translateError by remember { mutableStateOf<String?>(null) }
+    var showBilingual by remember { mutableStateOf(false) }
+
+    fun runSwapOrTranslate(forceRetranslate: Boolean) {
+        val current = course.name.trim()
+        if (current.isEmpty()) return
+        translateError = null
+        val isZh = com.classday.app.platform.GeminiClient.containsChinese(current)
+        if (isZh) {
+            course = course.copy(nameZH = current)
+            val savedEn = course.nameEN?.trim().orEmpty()
+            if (!forceRetranslate && savedEn.isNotEmpty()) {
+                course = course.copy(name = savedEn)
+                return
+            }
+        } else {
+            course = course.copy(nameEN = current)
+            val savedZh = course.nameZH?.trim().orEmpty()
+            if (!forceRetranslate && savedZh.isNotEmpty()) {
+                course = course.copy(name = savedZh)
+                return
+            }
+        }
+        translating = true
+        scope.launch {
+            com.classday.app.platform.GeminiClient.translateCourseName(context, current)
+                .onSuccess { (zh, en) ->
+                    course = course.copy(
+                        nameZH = zh,
+                        nameEN = en,
+                        name = if (isZh) en else zh,
+                    )
+                }
+                .onFailure { err ->
+                    translateError = err.message ?: "翻译失败，请稍后重试"
+                }
+            translating = false
+        }
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         PageTitle(if (existing == null) "新课程" else "编辑课程", model::back)
         Field("名称", course.name) { course = course.copy(name = it) }
+        val trimmedName = course.name.trim()
+        val isZh = com.classday.app.platform.GeminiClient.containsChinese(trimmedName)
+        val paired = if (isZh) course.nameEN?.trim().orEmpty() else course.nameZH?.trim().orEmpty()
+        val pairedLabel = if (isZh) "英文" else "中文"
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = { runSwapOrTranslate(forceRetranslate = false) },
+                enabled = !translating && trimmedName.isNotEmpty(),
+            ) {
+                Text(
+                    when {
+                        translating -> "翻译中…"
+                        paired.isNotEmpty() -> "切换为$pairedLabel"
+                        else -> "一键翻译中英文"
+                    },
+                )
+            }
+            if (paired.isNotEmpty()) {
+                TextButton(
+                    onClick = { runSwapOrTranslate(forceRetranslate = true) },
+                    enabled = !translating && trimmedName.isNotEmpty(),
+                ) { Text("重译") }
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { showBilingual = !showBilingual }) {
+                Text(if (showBilingual) "收起译名" else "改译名")
+            }
+        }
+        if (paired.isNotEmpty()) {
+            Text(
+                "已保存${pairedLabel}名：$paired",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        translateError?.let {
+            Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+        }
+        if (showBilingual) {
+            Field("中文名（可选）", course.nameZH.orEmpty()) {
+                course = course.copy(nameZH = it.trim().ifEmpty { null })
+            }
+            Field("英文名（可选）", course.nameEN.orEmpty()) {
+                course = course.copy(nameEN = it.trim().ifEmpty { null })
+            }
+        }
         Field("教师", course.teacher) { course = course.copy(teacher = it) }
         Field("地点", course.location) { course = course.copy(location = it) }
         Field("班级", course.className) { course = course.copy(className = it) }
@@ -2824,12 +3067,21 @@ private fun WorkForm(existing: com.classday.app.core.HomeworkTask?, onCancel: ()
 
 @Composable
 private fun StudyGradesPage(model: ClassdayModel) {
-    val courses = model.document.courses.filter { it.gradeScheme != null }
+    val courses = model.document.courses
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        PageTitle("期末成绩预测", model::back)
-        Text("选择已有评分规则的课程，保存分项成绩后试算期末所需分数。不会替你修改期末成绩。")
-        if (courses.isEmpty()) Text("暂无含评分规则的课程。可到数据页导入包含评分规则的课曜数据；Android 当前只编辑已有规则的分项成绩。", color = rememberIosPalette().secondary)
-        courses.forEach { course -> Button(onClick = { model.open(Screen.GradePrediction(course.id)) }) { Text(course.name) } }
+        PageTitle("成绩录入与预测", model::back)
+        Text("选择课程，可用底部聊天框发文字或评分截图自动识别成绩构成，再录分与预测最低达标分。")
+        if (courses.isEmpty()) Text("暂无课程，请先在课表中添加课程。", color = rememberIosPalette().secondary)
+        courses.forEach { course ->
+            Button(onClick = { model.open(Screen.GradePrediction(course.id)) }) {
+                val suffix = when {
+                    course.gradeScheme?.finalGrade != null -> "（总分 ${"%.1f".format(course.gradeScheme.finalGrade)}）"
+                    course.gradeScheme != null -> "（已设构成）"
+                    else -> ""
+                }
+                Text("${course.name}$suffix")
+            }
+        }
     }
 }
 
@@ -2838,17 +3090,18 @@ private fun GradePredictionPage(model: ClassdayModel, courseId: String) {
     val course = model.document.courses.firstOrNull { it.id == courseId }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PageTitle(course?.name ?: "课程已不存在", model::back)
-          if (course == null) {
-              Text("课程已删除")
-              return@Column
-          }
-          GradeSchemeEditor(initial = course.gradeScheme ?: defaultScheme()) { scheme ->
-              model.saveGradeScheme(courseId, scheme)
-          }
-          course.gradeScheme?.let { scheme ->
-              Text("期末目标试算", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
-              FinalScorePanel(scheme) { entries -> model.saveGradeScores(courseId, entries) }
-          }
+        if (course == null) {
+            Text("课程已删除")
+            return@Column
+        }
+        GradeSchemeEditor(
+            courseName = course.name,
+            initial = course.gradeScheme,
+            onSave = { scheme ->
+                model.saveGradeScheme(courseId, scheme)
+                model.back()
+            },
+        )
     }
 }
 

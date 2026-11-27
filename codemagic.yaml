@@ -38,6 +38,15 @@ workflows:
         script: |
           set -euo pipefail
           xcodebuild -downloadComponent MetalToolchain || echo "Metal toolchain download skipped"
+      - name: Inject Gemini API key into Info.plist
+        script: |
+          if [ -n "${GEMINI_API_KEY:-}" ]; then
+            /usr/libexec/PlistBuddy -c "Set :ClassdayGradeAIKey $GEMINI_API_KEY" Classday/Config/Classday-Info.plist 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :ClassdayGradeAIKey string $GEMINI_API_KEY" Classday/Config/Classday-Info.plist
+            echo "✓ ClassdayGradeAIKey injected"
+          else
+            echo "GEMINI_API_KEY not set, skipping injection"
+          fi
       - name: Build unsigned iphoneos app and widget
         script: |
           set -o pipefail
@@ -130,6 +139,15 @@ workflows:
         script: |
           set -euo pipefail
           xcodebuild -downloadComponent MetalToolchain || echo "Metal toolchain download skipped"
+      - name: Inject Gemini API key into Info.plist
+        script: |
+          if [ -n "${GEMINI_API_KEY:-}" ]; then
+            /usr/libexec/PlistBuddy -c "Set :ClassdayGradeAIKey $GEMINI_API_KEY" Classday/Config/Classday-Info.plist 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :ClassdayGradeAIKey string $GEMINI_API_KEY" Classday/Config/Classday-Info.plist
+            echo "✓ ClassdayGradeAIKey injected"
+          else
+            echo "GEMINI_API_KEY not set, skipping injection"
+          fi
       - name: Build for simulator
         script: |
           set -e

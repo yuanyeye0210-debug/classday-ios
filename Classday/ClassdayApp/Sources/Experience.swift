@@ -1164,19 +1164,19 @@ private struct StudyGradesView: View {
     var body: some View {
         List {
             Section {
-                Text("先选择课程。编辑评分规则和已有成绩后，页面内的「期末成绩预测」会试算所需分数，不替你修改期末成绩。")
+                Text("选择课程后，可在顶部聊天框发文字或评分截图自动识别成绩构成，录分并实时预测未填项最低达标分。")
             }
             ForEach(model.document.courses) { course in
                 Button { selected = course } label: {
                     VStack(alignment: .leading) {
-                        Text(course.name)
-                        Text(course.gradeScheme == nil ? "先设置评分规则" : "录分与期末预测").font(.caption).foregroundStyle(.secondary)
+                        Text(model.displayName(course))
+                        Text(course.gradeScheme == nil ? "录入成绩与构成" : "录分与预测").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
             if model.document.courses.isEmpty { Text("暂无课程，请先在课表中添加课程，或到数据页导入。") }
         }
-        .navigationTitle("期末成绩预测")
+        .navigationTitle("成绩录入与预测")
         .sheet(item: $selected) { course in GradeEditorView(courseID: course.id) }
     }
 }

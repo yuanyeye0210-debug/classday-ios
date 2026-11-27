@@ -67,6 +67,7 @@ jobs:
           CLASSDAY_STORE_PASSWORD: ${{ secrets.CLASSDAY_STORE_PASSWORD || 'classday-android-release' }}
           CLASSDAY_KEY_ALIAS: ${{ secrets.CLASSDAY_KEY_ALIAS || 'classday' }}
           CLASSDAY_KEY_PASSWORD: ${{ secrets.CLASSDAY_KEY_PASSWORD || secrets.CLASSDAY_STORE_PASSWORD || 'classday-android-release' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew

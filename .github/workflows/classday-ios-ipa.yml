@@ -38,6 +38,18 @@ jobs:
           cd Classday/ClassdayCore
           swift test
 
+      - name: Inject Gemini API key into Info.plist
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -n "${GEMINI_API_KEY:-}" ]; then
+            /usr/libexec/PlistBuddy -c "Set :ClassdayGradeAIKey $GEMINI_API_KEY" Classday/Config/Classday-Info.plist 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :ClassdayGradeAIKey string $GEMINI_API_KEY" Classday/Config/Classday-Info.plist
+            echo "✓ ClassdayGradeAIKey injected"
+          else
+            echo "GEMINI_API_KEY secret not set, skipping injection"
+          fi
+
       - name: Build unsigned iphoneos app and widget
         run: |
           set -o pipefail

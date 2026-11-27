@@ -23,6 +23,16 @@ val keyAliasName = signingValue("CLASSDAY_KEY_ALIAS", "keyAlias").ifBlank { "cla
 val keyPasswordValue = signingValue("CLASSDAY_KEY_PASSWORD", "keyPassword").ifBlank { keystorePassword }
 val canSignRelease = keystoreFile.exists() && keystorePassword.isNotBlank()
 
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val geminiApiKey = (
+    localProps.getProperty("GEMINI_API_KEY", "").trim().takeIf { it.isNotBlank() }
+        ?: localSigning.getProperty("geminiApiKey", "").trim().takeIf { it.isNotBlank() }
+        ?: System.getenv("GEMINI_API_KEY")?.trim().orEmpty()
+).replace("\\", "\\\\").replace("\"", "\\\"")
+
 android {
     namespace = "com.classday.app"
     compileSdk = 37
@@ -34,6 +44,7 @@ android {
         versionCode = 21005
         versionName = "2.10.5"
         vectorDrawables.useSupportLibrary = true
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
         // 只发给真机：x86/x86_64 只为模拟器编译，却各带一份 10MB 的 ML Kit OCR .so。
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

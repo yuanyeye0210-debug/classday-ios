@@ -230,6 +230,31 @@ class ClassdayModel(app: Application) : AndroidViewModel(app) {
         persist(markUser = true)
     }
 
+    fun isSessionCancelled(courseId: String, meetingId: String, week: Int): Boolean =
+        document.overrides.any {
+            it.courseID.equals(courseId, ignoreCase = true) &&
+                it.meetingID.equals(meetingId, ignoreCase = true) &&
+                it.week == week &&
+                it.kind == OverrideKind.cancelled
+        }
+
+    fun setSessionCancelled(courseId: String, meetingId: String, week: Int, cancelled: Boolean) {
+        document = if (cancelled) {
+            TimetableLibrary.overriding(
+                document,
+                OccurrenceOverride(courseID = courseId, meetingID = meetingId, week = week, kind = OverrideKind.cancelled),
+            )
+        } else {
+            TimetableLibrary.clearingOverride(document, courseId, meetingId, week)
+        }
+        persist(markUser = true)
+    }
+
+    fun cancelledOverrides(courseId: String): List<OccurrenceOverride> =
+        document.overrides
+            .filter { it.courseID.equals(courseId, ignoreCase = true) && it.kind == OverrideKind.cancelled }
+            .sortedBy { it.week }
+
     fun setParity(meetingId: String, parity: WeekParity) {
         document = TimetableLibrary.settingParity(document, meetingId, parity)
         persist(markUser = true)
@@ -492,26 +517,26 @@ class ClassdayModel(app: Application) : AndroidViewModel(app) {
         persist(markUser = true)
     }
 
-    /** 保存整条记分规则（评分项、占比、最低分、取高方案）。 */
+    /** 保存整条成绩构成规则与分项成绩，自动同步计算后的总分。 */
     fun saveGradeScheme(courseId: String, scheme: com.classday.app.core.GradeScheme) {
         val course = document.courses.firstOrNull { it.id == courseId } ?: return
         if (scheme.components.isEmpty()) {
-            banner = "记分规则未保存：至少需要一个评分项"
+            banner = "请至少保留一个成绩构成项"
             return
         }
         val valid = scheme.branches.isNotEmpty() && scheme.branches.all { branch ->
             branch.isNotEmpty() &&
                 branch.all { it.weight >= 0.0 && scheme.components.any { c -> c.id == it.componentID } } &&
-                kotlin.math.abs(branch.sumOf { it.weight } - 1.0) <= 1e-6
+                kotlin.math.abs(branch.sumOf { it.weight } - 1.0) <= 1e-4
         }
         if (!valid) {
-            banner = "记分规则未保存：每条方案的占比合计要为 100%（例如 25% + 25% + 50%）"
+            banner = "未保存：每条方案的占比合计要等于 100%"
             return
         }
         undoDocument = document
-        val updated = course.copy(gradeScheme = scheme, grade = scheme.finalGrade ?: course.grade)
+        val updated = course.copy(gradeScheme = scheme, grade = scheme.normalizedFinal)
         document = document.copy(courses = document.courses.map { if (it.id == courseId) updated else it })
-        banner = "记分规则已保存，总成绩会随分项自动计算"
+        banner = if (scheme.normalizedFinal != null) "成绩与规则已保存" else "成绩构成与已填分数已保存"
         persist(markUser = true)
     }
     fun stageDrafts(text: String, csv: Boolean = false, mail: Boolean = false) {

@@ -73,4 +73,63 @@ final class FinalScorePredictionTests: XCTestCase {
         zero.scale = 0
         XCTAssertEqual(FinalScorePrediction.evaluate(scheme: zero, finalComponentID: "final", targetPercent: 60).status, .invalidRule)
     }
+
+    func testPredictMissingSingleAndMultipleAndMinimums() throws {
+        let proj = GradeComponent(id: "p", name: "项目")
+        let mid = GradeComponent(id: "m", name: "期中")
+        let fin = GradeComponent(id: "f", name: "期末")
+        // 20% 项目 + 30% 期中 + 50% 期末
+        let base = GradeScheme(
+            scale: 100,
+            components: [proj, mid, fin],
+            scores: ["p": 80, "m": 70],
+            branches: [[
+                GradeTerm(componentID: "p", weight: 0.2),
+                GradeTerm(componentID: "m", weight: 0.3),
+                GradeTerm(componentID: "f", weight: 0.5)
+            ]],
+            minimums: ["f": 50],
+            passingScore: 60,
+            ruleSummary: "20% 项目 + 30% 期中 + 50% 期末"
+        )
+
+        // 1. 缺 1 项（期末）：known = 16 + 21 = 37，目标 60 -> (60 - 37) / 0.5 = 46，但期末最低分要求 50 -> 取 50
+        let single = FinalScorePrediction.predictMissing(scheme: base, targetScore: 60)
+        XCTAssertEqual(single.status, .required)
+        XCTAssertEqual(single.missingComponentIDs, ["f"])
+        XCTAssertEqual(try XCTUnwrap(single.requiredPerComponent["f"]), 50.0, accuracy: 1e-8)
+
+        // 目标 75 -> (75 - 37) / 0.5 = 76
+        let singleHigh = FinalScorePrediction.predictMissing(scheme: base, targetScore: 75)
+        XCTAssertEqual(singleHigh.status, .required)
+        XCTAssertEqual(try XCTUnwrap(singleHigh.requiredPerComponent["f"]), 76.0, accuracy: 1e-8)
+
+        // 2. 缺多项（期中与期末）：known = 16，总目标 60 -> 0.3m + 0.5f = 44，f 下限 50 -> m = (44 - 25)/0.3 = 63.3333...
+        var twoMissing = base
+        twoMissing.scores = ["p": 80]
+        let multi = FinalScorePrediction.predictMissing(scheme: twoMissing, targetScore: 60)
+        XCTAssertEqual(multi.status, .required)
+        XCTAssertEqual(multi.missingComponentIDs, ["m", "f"])
+        XCTAssertEqual(try XCTUnwrap(multi.requiredPerComponent["f"]), 50.0, accuracy: 1e-8)
+        XCTAssertEqual(try XCTUnwrap(multi.requiredPerComponent["m"]), 55.0, accuracy: 1e-8)
+
+        // 3. 已填全
+        var allFilled = base
+        allFilled.scores["f"] = 80
+        XCTAssertEqual(FinalScorePrediction.predictMissing(scheme: allFilled, targetScore: 60).status, .allFilled)
+
+        // 4. 不可达
+        var impossible = base
+        impossible.scores = ["p": 0, "m": 0]
+        XCTAssertEqual(FinalScorePrediction.predictMissing(scheme: impossible, targetScore: 60).status, .impossible)
+
+        // 5. 解析新字段 passingScore / minimums / summary
+        let aiJSON = #"{"scale": 100, "passingScore": 65, "summary": "期中30%+期末50%+项目20%", "components": ["项目", "期中", "期末"], "minimums": {"期末": 50}, "branches": [[{"component": "项目", "weight": 0.2}, {"component": "期中", "weight": 0.3}, {"component": "期末", "weight": 0.5}]]}"#
+        let parsed = try XCTUnwrap(GradeSchemeParser.parse(aiJSON))
+        XCTAssertEqual(parsed.passingScore, 65)
+        XCTAssertEqual(parsed.effectivePassingScore, 65)
+        XCTAssertEqual(parsed.ruleSummary, "期中30%+期末50%+项目20%")
+        let finID = try XCTUnwrap(parsed.components.first { $0.name == "期末" }?.id)
+        XCTAssertEqual(parsed.minimums[finID], 50)
+    }
 }

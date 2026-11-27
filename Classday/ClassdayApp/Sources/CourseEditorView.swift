@@ -48,6 +48,9 @@ struct CourseEditorView: View {
     @State private var draft: Course
     @State private var pattern: WeekPattern
     @State private var errorText: String?
+    @State private var translatingName = false
+    @State private var translateNote: String?
+    @State private var showBilingualFields = false
     @FocusState private var focused: Bool
 
     init(route: EditorRoute, document: StoreDocument, selectedDay: Date, calendar: Calendar) {
@@ -70,15 +73,7 @@ struct CourseEditorView: View {
                             .foregroundStyle(Theme.secondary)
                         meetingEditors
                     } else {
-                        field("课程名称", text: $draft.name)
-            field("中文名（可选，课程原名是英文时填这里）", text: Binding(
-                get: { draft.nameZH ?? "" },
-                set: { draft.nameZH = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-            ))
-            field("英文名（可选，用于英文模式）", text: Binding(
-                get: { draft.nameEN ?? "" },
-                set: { draft.nameEN = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-            ))
+                        nameTranslationSection
                         kindPicker
                         field("任课教师", text: $draft.teacher)
                         field("上课地点", text: $draft.location)
@@ -146,6 +141,123 @@ struct CourseEditorView: View {
                 .focused($focused)
                 .padding(12)
                 .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
+    private var nameTranslationSection: some View {
+        let current = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isChinese = CourseNameTranslator.containsChinese(current)
+        let pairedName = isChinese ? (draft.nameEN ?? "") : (draft.nameZH ?? "")
+        let pairedLabel = isChinese ? "英文" : "中文"
+        return VStack(alignment: .leading, spacing: 8) {
+            field("课程名称", text: $draft.name)
+            HStack(spacing: 10) {
+                Button {
+                    swapOrTranslateName(forceRetranslate: false)
+                } label: {
+                    HStack(spacing: 6) {
+                        if translatingName {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.left.arrow.right")
+                        }
+                        Text(pairedName.isEmpty ? "一键翻译中英文" : "切换为\(pairedLabel)")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(Theme.accentInk)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Theme.elevated, in: Capsule(style: .continuous))
+                }
+                .disabled(translatingName || current.isEmpty)
+
+                if !pairedName.isEmpty {
+                    Button {
+                        swapOrTranslateName(forceRetranslate: true)
+                    } label: {
+                        Label("重译", systemImage: "sparkles")
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(Theme.secondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Theme.elevated, in: Capsule(style: .continuous))
+                    }
+                    .disabled(translatingName || current.isEmpty)
+                }
+
+                Spacer()
+
+                Button(showBilingualFields ? "收起译名" : "手动改译名") {
+                    showBilingualFields.toggle()
+                }
+                .font(.system(size: 12, design: .rounded))
+                .foregroundStyle(Theme.secondary)
+            }
+            if !pairedName.isEmpty {
+                Text("已保存\(pairedLabel)名：\(pairedName)")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondary)
+            }
+            if let translateNote {
+                Text(translateNote)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if showBilingualFields {
+                VStack(spacing: 10) {
+                    field("中文名（可选）", text: Binding(
+                        get: { draft.nameZH ?? "" },
+                        set: { draft.nameZH = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+                    ))
+                    field("英文名（可选）", text: Binding(
+                        get: { draft.nameEN ?? "" },
+                        set: { draft.nameEN = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+                    ))
+                }
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    private func swapOrTranslateName(forceRetranslate: Bool) {
+        let current = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !current.isEmpty else { return }
+        translateNote = nil
+        let isChinese = CourseNameTranslator.containsChinese(current)
+        if isChinese {
+            draft.nameZH = current
+            if !forceRetranslate, let en = draft.nameEN?.trimmingCharacters(in: .whitespacesAndNewlines), !en.isEmpty {
+                draft.name = en
+                Haptics.selection()
+                return
+            }
+        } else {
+            draft.nameEN = current
+            if !forceRetranslate, let zh = draft.nameZH?.trimmingCharacters(in: .whitespacesAndNewlines), !zh.isEmpty {
+                draft.name = zh
+                Haptics.selection()
+                return
+            }
+        }
+
+        guard let key = GradeAIKeyStore.load(), !key.isEmpty else {
+            translateNote = "AI 翻译暂不可用，请检查 API 配置"
+            return
+        }
+        translatingName = true
+        Task {
+            do {
+                let result = try await CourseNameTranslator.translate(name: current, apiKey: key)
+                draft.nameZH = result.zh
+                draft.nameEN = result.en
+                draft.name = isChinese ? result.en : result.zh
+                Haptics.success()
+            } catch {
+                translateNote = (error as? LocalizedError)?.errorDescription ?? "翻译失败，请稍后再试"
+                Haptics.warning()
+            }
+            translatingName = false
         }
     }
 

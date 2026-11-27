@@ -70,16 +70,6 @@ struct SettingsView: View {
                             navRow(icon: "calendar", color: .red, title: "学期", value: semesterSummary)
                         }
                         .buttonStyle(.plain)
-                        Toggle(isOn: Binding(
-                            get: { model.usesEnglishCourseNames },
-                            set: { model.usesEnglishCourseNames = $0 }
-                        )) {
-                            navRow(icon: "character.book.closed.fill", color: .teal,
-                                   title: "英文课程名", value: model.usesEnglishCourseNames ? "English" : "中文")
-                        }
-                        .tint(Theme.accent)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
                         Divider().padding(.leading, 58)
                         NavigationLink {
                             HolidaySettingsView(semester: $semester, saveSemester: { draft in saveSemesterDraft(draft) })
