@@ -104,13 +104,13 @@ final class FinalScorePredictionTests: XCTestCase {
         XCTAssertEqual(singleHigh.status, .required)
         XCTAssertEqual(try XCTUnwrap(singleHigh.requiredPerComponent["f"]), 76.0, accuracy: 1e-8)
 
-        // 2. 缺多项（期中与期末）：known = 16，总目标 60 -> 0.3m + 0.5f = 44，f 下限 50 -> m = (44 - 25)/0.3 = 63.3333...
+        // 2. 缺多项（期中与期末）：known = 16，总目标 60 -> 0.3m + 0.5f = 44，均分 44/0.8 = 55 >= f 下限 50 -> 两者均为 55
         var twoMissing = base
         twoMissing.scores = ["p": 80]
         let multi = FinalScorePrediction.predictMissing(scheme: twoMissing, targetScore: 60)
         XCTAssertEqual(multi.status, .required)
         XCTAssertEqual(multi.missingComponentIDs, ["m", "f"])
-        XCTAssertEqual(try XCTUnwrap(multi.requiredPerComponent["f"]), 50.0, accuracy: 1e-8)
+        XCTAssertEqual(try XCTUnwrap(multi.requiredPerComponent["f"]), 55.0, accuracy: 1e-8)
         XCTAssertEqual(try XCTUnwrap(multi.requiredPerComponent["m"]), 55.0, accuracy: 1e-8)
 
         // 3. 已填全
