@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   unsigned-iphoneos-ipa:
-    runs-on: macos-13
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
