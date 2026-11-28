@@ -432,7 +432,7 @@ fun FloatingCapsuleTabBar(
     val tabs = remember {
         listOf(
             CapsuleTabItem(Screen.Today, "今日", "sun"),
-            CapsuleTabItem(Screen.Week, "课表", "cal"),
+            CapsuleTabItem(Screen.Week, "周览", "cal"),
             CapsuleTabItem(Screen.Countdown, "课程", "book"),
             CapsuleTabItem(Screen.Settings, "我的", "user"),
         )
@@ -440,7 +440,7 @@ fun FloatingCapsuleTabBar(
     val activeRoot = when (current) {
         Screen.Today -> Screen.Today
         Screen.Week -> Screen.Week
-        Screen.Countdown, Screen.StudyGrades, is Screen.GradePrediction -> Screen.Countdown
+        Screen.Countdown -> Screen.Countdown
         else -> Screen.Settings
     }
     val degradeFrosted = tier == PerformanceTier.saver || Build.VERSION.SDK_INT < 31

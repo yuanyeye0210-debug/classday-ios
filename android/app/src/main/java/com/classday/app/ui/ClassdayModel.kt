@@ -56,6 +56,8 @@ sealed class Screen {
     data object DataPage : Screen()
     data object RoomLocations : Screen()
     data object About : Screen()
+    data object StudyDesk : Screen()
+    data object StudyExams : Screen()
     data object StudyGrades : Screen()
     data class GradePrediction(val courseId: String) : Screen()
     data object ImportReview : Screen()
@@ -160,6 +162,46 @@ class ClassdayModel(app: Application) : AndroidViewModel(app) {
             if (found != null) return found
         }
         return null
+    }
+
+    val earnedCredits: Double
+        get() = document.courses.filter { it.grade != null }.sumOf { it.credits.coerceAtLeast(0.0) }
+
+    val weightedScoreAverage: Double?
+        get() {
+            val graded = document.courses.filter { it.grade != null }
+            if (graded.isEmpty()) return null
+            val creditSum = graded.sumOf { it.credits.coerceAtLeast(0.0) }
+            return if (creditSum > 0.0) {
+                graded.sumOf { (it.grade ?: 0.0) * it.credits.coerceAtLeast(0.0) } / creditSum
+            } else {
+                graded.sumOf { it.grade ?: 0.0 } / graded.size
+            }
+        }
+
+    val gpaAverage: Double?
+        get() {
+            val graded = document.courses.filter { it.grade != null }
+            if (graded.isEmpty()) return null
+            val creditSum = graded.sumOf { it.credits.coerceAtLeast(0.0) }
+            return if (creditSum > 0.0) {
+                graded.sumOf { gradePoint(it.grade ?: 0.0) * it.credits.coerceAtLeast(0.0) } / creditSum
+            } else {
+                graded.sumOf { gradePoint(it.grade ?: 0.0) } / graded.size
+            }
+        }
+
+    fun gradePoint(score: Double): Double = when {
+        score >= 90 -> 4.0
+        score >= 85 -> 3.7
+        score >= 82 -> 3.3
+        score >= 78 -> 3.0
+        score >= 75 -> 2.7
+        score >= 72 -> 2.3
+        score >= 68 -> 2.0
+        score >= 64 -> 1.5
+        score >= 60 -> 1.0
+        else -> 0.0
     }
     fun occurrences(): List<Occurrence> =
         ScheduleEngine.occurrences(weekIndex(), document.courses, document.semester, calendar, document.scheduleContext)

@@ -236,6 +236,8 @@ fun ClassdayApp(model: ClassdayModel) {
                         Screen.DataPage -> DataPage(model)
                         Screen.RoomLocations -> RoomLocationsPage(model)
                         Screen.About -> AboutPage(model)
+                        Screen.StudyDesk -> StudyDeskPage(model, nowMillis)
+                        Screen.StudyExams -> StudyExamsPage(model, nowMillis)
                         Screen.StudyGrades -> StudyGradesPage(model)
                         is Screen.GradePrediction -> GradePredictionPage(model, screen.courseId)
                         Screen.ImportReview -> ImportReviewPage(model)
@@ -290,10 +292,10 @@ private fun TodayPage(model: ClassdayModel, nowMillis: Long) {
     var showAllDuringClass by remember(classroom?.id) { mutableStateOf(false) }
     val today = overview.displayedCourses(showAllDuringClass)
     val next = overview.focus
-    val currentWeek = model.calendar.weekIndex(localDate, document.semester) ?: 1
     val holiday = model.calendar.holiday(zonedNow, document.semester)
 
     var showPlusMenu by remember { mutableStateOf(false) }
+    var showExtras by rememberSaveable { mutableStateOf(false) }
     var showNewEventDialog by remember { mutableStateOf(false) }
     var eventTitle by remember { mutableStateOf("") }
     var eventNote by remember { mutableStateOf("") }
@@ -365,7 +367,7 @@ private fun TodayPage(model: ClassdayModel, nowMillis: Long) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "${document.semester.shortName} · 第 $currentWeek 周",
+                        text = document.semester.shortName,
                         color = palette.secondary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -427,25 +429,26 @@ private fun TodayPage(model: ClassdayModel, nowMillis: Long) {
             FrostedCard(tier = model.tier) {
                 Text("读不到课表，请到我的 → 数据检查或恢复课表。", color = palette.secondary, fontSize = 14.sp)
             }
-        } else {
-            // Next / Ongoing Class Hero Card
-            val heroShape = RoundedCornerShape(26.dp)
-            if (next == null) {
-                FrostedCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 26.dp,
-                    tier = model.tier,
+        } else if (document.courses.isEmpty()) {
+            FrostedCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 26.dp,
+                tier = model.tier,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    StatusPill(
-                        text = "下一节课",
-                        containerColor = palette.hero,
-                        contentColor = palette.accentInk,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text("暂无后续课程", color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.Black)
-                    Text("近期没有待上的课程安排，好好休息", color = palette.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    Text("✨", fontSize = 26.sp)
+                    Text("还没有课程", color = palette.ink, fontSize = 19.sp, fontWeight = FontWeight.Black)
+                    Text("点右上角 + 新建，或者导入一份课表 JSON 开始。", color = palette.secondary, fontSize = 13.sp)
                 }
-            } else {
+            }
+        } else {
+            // Next / Ongoing Class Hero Card (对齐 iOS TodayView.nextHero，卡片内不放多余操作按钮)
+            val heroShape = RoundedCornerShape(26.dp)
+            if (next != null) {
                 val cBg = palette.courseBg(next.colorID)
                 val cBgEnd = if (palette.isDark) palette.courseBg(next.colorID, alpha = 0.65f) else Color.White.copy(alpha = 0.90f)
                 val cInk = palette.courseInk(next.colorID)
@@ -455,8 +458,8 @@ private fun TodayPage(model: ClassdayModel, nowMillis: Long) {
                     "还剩 ${CountdownCopy.remaining(next.endEpochMillis, nowMillis)}"
                 } else {
                     val rem = CountdownCopy.remaining(next.startEpochMillis, nowMillis)
-                    if (nextDate == localDate) "${rem}后 · $startClock"
-                    else "${ScheduleCopy.weekdayName(next.weekday)} · $startClock"
+                    if (nextDate == localDate) "${rem}后"
+                    else "${ScheduleCopy.weekdayName(next.weekday)} $startClock"
                 }
 
                 Box(
@@ -475,7 +478,6 @@ private fun TodayPage(model: ClassdayModel, nowMillis: Long) {
                         .border(1.dp, palette.frostedBorder, heroShape)
                         .padding(18.dp),
                 ) {
-                    // Subtle white radial glow in top-right corner
                     Canvas(modifier = Modifier.size(110.dp).align(Alignment.TopEnd).offset(x = 24.dp, y = (-24).dp)) {
                         drawCircle(
                             brush = androidx.compose.ui.graphics.Brush.radialGradient(
@@ -504,7 +506,7 @@ private fun TodayPage(model: ClassdayModel, nowMillis: Long) {
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
@@ -523,12 +525,15 @@ private fun TodayPage(model: ClassdayModel, nowMillis: Long) {
                                     fontSize = 21.sp,
                                     fontWeight = FontWeight.Black,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = "${next.location.ifBlank { "未设教室" }} · 第 ${next.startPeriod}–${next.endPeriod} 节",
                                     color = palette.ink.copy(alpha = 0.72f),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 3.dp),
                                 )
                             }
@@ -540,49 +545,17 @@ private fun TodayPage(model: ClassdayModel, nowMillis: Long) {
                                 letterSpacing = (-1).sp,
                             )
                         }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val btnShape = RoundedCornerShape(14.dp)
-                            val btnBg = if (palette.isDark) Color.White.copy(alpha = 0.12f) else Color.White.copy(alpha = 0.78f)
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(40.dp)
-                                    .journalPress {
-                                        val pin = document.rooms.firstOrNull { it.name == next.location }
-                                        Maps.open(context, next.location, pin) { model.banner = it }
-                                    }
-                                    .clip(btnShape)
-                                    .background(btnBg, btnShape)
-                                    .border(1.dp, Color.White.copy(alpha = if (palette.isDark) 0.16f else 0.9f), btnShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("📍 导航到教室", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(40.dp)
-                                    .journalPress {
-                                        if (classroom != null) {
-                                            showAllDuringClass = !showAllDuringClass
-                                        } else {
-                                            model.ensureReminderDraft()
-                                            model.open(Screen.Reminders)
-                                        }
-                                    }
-                                    .clip(btnShape)
-                                    .background(btnBg, btnShape)
-                                    .border(1.dp, Color.White.copy(alpha = if (palette.isDark) 0.16f else 0.9f), btnShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("🔕 上课专注", color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
                     }
+                }
+            } else if (overview.courses.isEmpty()) {
+                FrostedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 26.dp, tier = model.tier) {
+                    Text("☀️ 今天没有课程", color = palette.ink, fontSize = 19.sp, fontWeight = FontWeight.Black)
+                    Text("近期没有待上的课程安排，好好休息", color = palette.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                }
+            } else {
+                FrostedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 26.dp, tier = model.tier) {
+                    Text("🎉 今天的课都上完了", color = palette.ink, fontSize = 19.sp, fontWeight = FontWeight.Black)
+                    Text("辛苦了，休息一下吧", color = palette.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                 }
             }
 
@@ -604,388 +577,365 @@ private fun TodayPage(model: ClassdayModel, nowMillis: Long) {
                 }
             }
 
-            // Progress Ring Card
             val allTodayCourses = overview.courses
-            val donePeriods = allTodayCourses.filter { it.endEpochMillis <= nowMillis }
-                .sumOf { (it.endPeriod - it.startPeriod + 1).coerceAtLeast(1) }
-            val totalPeriods = allTodayCourses.sumOf { (it.endPeriod - it.startPeriod + 1).coerceAtLeast(1) }
-            val remPeriods = (totalPeriods - donePeriods).coerceAtLeast(0)
-            val progressFraction = if (totalPeriods == 0) 1f else (donePeriods.toFloat() / totalPeriods.toFloat()).coerceIn(0f, 1f)
-
-            FrostedCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 18.dp,
-                tier = model.tier,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val strokeW = 3.5.dp.toPx()
-                            drawCircle(
-                                color = palette.line,
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW),
-                            )
-                            drawArc(
-                                color = palette.accent,
-                                startAngle = -90f,
-                                sweepAngle = 360f * progressFraction.coerceAtLeast(if (totalPeriods > 0) 0.12f else 1f),
-                                useCenter = false,
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                    width = strokeW,
-                                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                                ),
-                            )
-                        }
-                        Text("✓", color = palette.accent, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                    }
-                    Text(
-                        text = if (totalPeriods > 0) {
-                            "今天已上 $donePeriods 节 · 还剩 $remPeriods 节"
-                        } else {
-                            "今天没有课程 · 已完成今日安排"
-                        },
-                        color = palette.ink,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-
-            // Today's Courses Timeline Section
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("今天课程", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                if (today.isNotEmpty()) {
-                    Text("${today.size} 门课", color = palette.secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            if (today.isEmpty()) {
-                FrostedCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
-                    tier = model.tier,
-                ) {
-                    Text("今天没有课程", color = palette.secondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            // Show today's courses; if today has none and next class exists on an upcoming day, also show that upcoming day's preview timeline
-            val previewItems = if (today.isNotEmpty()) {
-                today
-            } else if (next != null) {
-                ScheduleEngine.occurrences(next.weekIndex, document.courses, document.semester, model.calendar, document.scheduleContext)
-                    .filter { it.weekday == next.weekday }
-                    .sortedBy { it.startPeriod }
-            } else {
-                emptyList()
-            }
-
-            if (today.isEmpty() && previewItems.isNotEmpty() && next != null) {
-                Text(
-                    text = "${ScheduleCopy.weekdayName(next.weekday)}课程预览",
-                    color = palette.secondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            previewItems.forEach { item ->
-                val isPast = today.isNotEmpty() && item.endEpochMillis <= nowMillis
-                val isFocus = next?.id == item.id
-                val times = item.timeText.split("–")
-                val startText = times.getOrNull(0)?.trim().orEmpty()
-                val endText = times.getOrNull(1)?.trim().orEmpty()
-                val cInk = palette.courseInk(item.colorID)
-                val cBg = palette.courseBg(item.colorID)
+            if (allTodayCourses.isNotEmpty()) {
+                val doneCount = allTodayCourses.count { it.endEpochMillis <= nowMillis }
+                val totalCount = allTodayCourses.size
+                val progressFraction = (doneCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
 
                 FrostedCard(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 18.dp,
                     tier = model.tier,
-                    borderColor = if (isFocus) cInk.copy(alpha = 0.45f) else null,
-                    borderWidth = if (isFocus) 1.5.dp else 1.dp,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    onClick = { model.open(Screen.Detail(item.courseID, item.meetingID, item.weekIndex)) },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 11.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.width(46.dp),
-                            horizontalAlignment = Alignment.End,
-                        ) {
-                            Text(
-                                text = startText,
-                                color = if (isPast) palette.secondary else palette.ink,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Black,
-                            )
-                            Text(
-                                text = endText,
-                                color = palette.secondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .width(5.dp)
-                                .height(38.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(
-                                    if (isPast) palette.line else cInk.copy(alpha = 0.75f),
-                                    RoundedCornerShape(3.dp),
-                                ),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.name,
-                                color = if (isPast) palette.secondary else palette.ink,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Black,
-                            )
-                            Text(
-                                text = "${item.location.ifBlank { "未设教室" }} · 第 ${item.startPeriod}–${item.endPeriod} 节",
-                                color = palette.secondary,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                        }
-                        when {
-                            isPast -> {
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(androidx.compose.foundation.shape.CircleShape)
-                                            .background(palette.elevated, androidx.compose.foundation.shape.CircleShape),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text("✓", color = palette.secondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    Text("已结束", color = palette.secondary, fontSize = 10.sp)
-                                }
-                            }
-                            isFocus -> {
-                                StatusPill(
-                                    text = if (overview.inProgress) "进行中" else "下一节",
-                                    containerColor = cBg,
-                                    contentColor = cInk,
+                        Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val strokeW = 3.5.dp.toPx()
+                                drawCircle(
+                                    color = palette.line,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokeW),
+                                )
+                                drawArc(
+                                    color = palette.accent,
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * progressFraction.coerceAtLeast(if (doneCount > 0) 0.08f else 0f),
+                                    useCenter = false,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                        width = strokeW,
+                                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                    ),
                                 )
                             }
+                            Text("✓", color = if (doneCount >= totalCount) palette.accent else palette.secondary, fontSize = 11.sp, fontWeight = FontWeight.Black)
                         }
+                        Text(
+                            text = if (doneCount >= totalCount) "今天的课都上完了" else "今天已上 $doneCount 门 · 还剩 ${totalCount - doneCount} 门",
+                            color = palette.ink,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
-            }
 
-            // Personal Events (if any)
-            if (document.personalEvents.isNotEmpty()) {
-                document.personalEvents.take(3).forEach { ev ->
+                // Today's Courses Timeline Section
+                Text(
+                    text = "今天课程",
+                    color = palette.ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+
+                today.forEach { item ->
+                    val isPast = item.endEpochMillis <= nowMillis
+                    val isFocus = next?.id == item.id
+                    val times = item.timeText.split("–")
+                    val startText = times.getOrNull(0)?.trim().orEmpty()
+                    val endText = times.getOrNull(1)?.trim().orEmpty()
+                    val cInk = palette.courseInk(item.colorID)
+                    val cBg = palette.courseBg(item.colorID)
+
                     FrostedCard(
                         modifier = Modifier.fillMaxWidth(),
                         cornerRadius = 18.dp,
                         tier = model.tier,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        borderColor = if (isFocus) cInk.copy(alpha = 0.45f) else null,
+                        borderWidth = if (isFocus) 1.5.dp else 1.dp,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        onClick = { model.open(Screen.Detail(item.courseID, item.meetingID, item.weekIndex)) },
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(ev.title, color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                            Column(
+                                modifier = Modifier.width(46.dp),
+                                horizontalAlignment = Alignment.End,
+                            ) {
                                 Text(
-                                    text = "${ev.startISO.replace('T', ' ')} · ${ev.note.ifBlank { "个人日程" }}",
+                                    text = startText,
+                                    color = if (isPast) palette.secondary else palette.ink,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Black,
+                                )
+                                Text(
+                                    text = endText,
                                     color = palette.secondary,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
-                            TextButton(onClick = { model.deletePersonalEvent(ev.id) }) {
-                                Text("删除", color = palette.secondary, fontSize = 12.sp)
+                            Box(
+                                modifier = Modifier
+                                    .width(5.dp)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        if (isPast) palette.line else cInk.copy(alpha = 0.75f),
+                                        RoundedCornerShape(3.dp),
+                                    ),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.name,
+                                    color = if (isPast) palette.secondary else palette.ink,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                )
+                                Text(
+                                    text = "${item.location.ifBlank { "未设教室" }} · 第 ${item.startPeriod}–${item.endPeriod} 节",
+                                    color = palette.secondary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                            when {
+                                isPast -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(palette.elevated, androidx.compose.foundation.shape.CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("✓", color = palette.secondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                isFocus && overview.inProgress -> {
+                                    StatusPill(
+                                        text = "进行中",
+                                        containerColor = cBg,
+                                        contentColor = cInk,
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            } else if (next != null) {
+                Text("今天没有课程", color = palette.secondary, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
             }
 
-            // Exams & Homework Dual Cards Section
+            // 对齐 iOS：日程、考试与作业默认折叠收起
+            val todayEvents = document.personalEvents.filter { ev ->
+                CivilStamp.instant(ev.startISO, model.calendar)?.atZone(model.calendar.zone)?.toLocalDate() == localDate
+            }
             val examBuckets = ExamTimeline.classify(document.exams, nowMillis) {
                 CivilStamp.instant(it, model.calendar)?.toEpochMilli()
             }
             val nearestExam = examBuckets.focus
             val pendingHomework = document.homework.filter { !it.done }.sortedBy { it.dueISO }
+            val hasExtras = todayEvents.isNotEmpty() || nearestExam != null || pendingHomework.isNotEmpty()
 
-            if (nearestExam != null || document.homework.isNotEmpty()) {
-                Text(
-                    text = "考试与作业",
-                    color = palette.ink,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-
-                if (nearestExam != null) {
-                    val examInstant = CivilStamp.instant(nearestExam.startISO, model.calendar)
-                    // focus 只会是进行中或未开始的考试；进行中时 examDays 为 null，显示「考试中」。
-                    val examDays = ExamTimeline.daysUntilStart(examInstant?.toEpochMilli(), nowMillis)
-                    val examIsOngoing = nearestExam in examBuckets.ongoing
-                    val examZoned = examInstant?.atZone(model.calendar.zone)
-                    val examDateText = if (examZoned != null) {
-                        "${examZoned.monthValue}月${examZoned.dayOfMonth}日 ${ScheduleCopy.weekdayName(examZoned.dayOfWeek.value)} %02d:%02d".format(examZoned.hour, examZoned.minute)
-                    } else {
-                        nearestExam.startISO
-                    }
-                    val orangeBg = palette.courseBg("orange")
-                    val orangeInk = palette.courseInk("orange")
-                    val examShape = RoundedCornerShape(22.dp)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .journalPress { model.goHome(Screen.Countdown) }
-                            .clip(examShape)
-                            .background(
-                                brush = androidx.compose.ui.graphics.Brush.linearGradient(
-                                    colors = listOf(
-                                        orangeBg,
-                                        if (palette.isDark) orangeBg.copy(alpha = 0.7f) else Color(0xFFFFF4EB),
-                                    ),
-                                ),
-                                shape = examShape,
-                            )
-                            .border(1.dp, palette.frostedBorder, examShape)
-                            .padding(15.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            StatusPill(
-                                text = if (examIsOngoing) "正在考试" else "考试倒计时",
-                                containerColor = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.75f),
-                                contentColor = orangeInk,
-                            )
-                            Text(
-                                text = nearestExam.courseName,
-                                color = palette.ink,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Black,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
-                            Text(
-                                text = "$examDateText · ${nearestExam.location.ifBlank { "考场待定" }}",
-                                color = palette.ink.copy(alpha = 0.68f),
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = examDays?.toString() ?: if (examIsOngoing) "考试中" else "—",
-                                color = orangeInk,
-                                fontSize = if (examDays != null) 34.sp else 20.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = (-1).sp,
-                            )
-                            Text(
-                                text = when {
-                                    examDays != null -> "天后开考"
-                                    examIsOngoing -> "祝顺利"
-                                    else -> "时间待定"
-                                },
-                                color = orangeInk,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
+            if ((classroom == null || showAllDuringClass) && hasExtras) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .journalPress { showExtras = !showExtras },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "日程、考试与作业",
+                        color = palette.ink,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (showExtras) "收起 ▴" else "展开 ▾",
+                        color = palette.accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
 
-                if (document.homework.isNotEmpty()) {
-                    FrostedCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 18.dp,
-                        tier = model.tier,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    ) {
+                if (showExtras) {
+                    todayEvents.forEach { ev ->
+                        FrostedCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 18.dp,
+                            tier = model.tier,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ev.title, color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "${ev.startISO.replace('T', ' ')} · ${ev.note.ifBlank { "个人日程" }}",
+                                        color = palette.secondary,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                TextButton(onClick = { model.deletePersonalEvent(ev.id) }) {
+                                    Text("删除", color = palette.secondary, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    if (nearestExam != null) {
+                        val examInstant = CivilStamp.instant(nearestExam.startISO, model.calendar)
+                        val examDays = ExamTimeline.daysUntilStart(examInstant?.toEpochMilli(), nowMillis)
+                        val examIsOngoing = nearestExam in examBuckets.ongoing
+                        val examZoned = examInstant?.atZone(model.calendar.zone)
+                        val examDateText = if (examZoned != null) {
+                            "${examZoned.monthValue}月${examZoned.dayOfMonth}日 ${ScheduleCopy.weekdayName(examZoned.dayOfWeek.value)} %02d:%02d".format(examZoned.hour, examZoned.minute)
+                        } else {
+                            nearestExam.startISO
+                        }
+                        val orangeBg = palette.courseBg("orange")
+                        val orangeInk = palette.courseInk("orange")
+                        val examShape = RoundedCornerShape(22.dp)
+
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .journalPress { model.open(Screen.StudyExams) }
+                                .clip(examShape)
+                                .background(
+                                    brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                                        colors = listOf(
+                                            orangeBg,
+                                            if (palette.isDark) orangeBg.copy(alpha = 0.7f) else Color(0xFFFFF4EB),
+                                        ),
+                                    ),
+                                    shape = examShape,
+                                )
+                                .border(1.dp, palette.frostedBorder, examShape)
+                                .padding(15.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("待办作业", color = palette.secondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "全部 ›",
-                                color = palette.accent,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.journalPress { model.goHome(Screen.Countdown) },
-                            )
-                        }
-                        val shownTasks = if (pendingHomework.isNotEmpty()) pendingHomework.take(4) else document.homework.take(2)
-                        shownTasks.forEachIndexed { idx, task ->
-                            val dueInstant = CivilStamp.instant(task.dueISO, model.calendar)
-                            val dueDate = dueInstant?.atZone(model.calendar.zone)?.toLocalDate()
-                            val dayDiff = if (dueDate != null) java.time.temporal.ChronoUnit.DAYS.between(localDate, dueDate) else 0L
-                            val (dueLabel, isUrgent) = when {
-                                task.done -> "已完成" to false
-                                dayDiff < 0 -> "已逾期" to true
-                                dayDiff == 0L -> "今天截止" to true
-                                dayDiff == 1L -> "明天截止" to true
-                                else -> "${dayDiff}天后" to false
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .journalPress { model.toggleHomework(task.id) }
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(
-                                            if (task.done) palette.accent else Color.Transparent,
-                                            androidx.compose.foundation.shape.CircleShape,
-                                        )
-                                        .border(
-                                            2.dp,
-                                            palette.accent,
-                                            androidx.compose.foundation.shape.CircleShape,
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (task.done) {
-                                        Text("✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                                    }
-                                }
-                                Text(
-                                    text = if (task.courseName.isNotBlank()) "${task.courseName} · ${task.title}" else task.title,
-                                    color = if (task.done) palette.secondary else palette.ink,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f),
-                                )
+                            Column(modifier = Modifier.weight(1f)) {
                                 StatusPill(
-                                    text = dueLabel,
-                                    containerColor = if (isUrgent) palette.courseBg("orange") else palette.hero,
-                                    contentColor = if (isUrgent) palette.courseInk("orange") else palette.accentInk,
+                                    text = if (examIsOngoing) "正在考试" else "考试倒计时",
+                                    containerColor = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.75f),
+                                    contentColor = orangeInk,
+                                )
+                                Text(
+                                    text = nearestExam.courseName,
+                                    color = palette.ink,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                                Text(
+                                    text = "$examDateText · ${nearestExam.location.ifBlank { "考场待定" }}",
+                                    color = palette.ink.copy(alpha = 0.68f),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(top = 2.dp),
                                 )
                             }
-                            if (idx < shownTasks.lastIndex) {
-                                Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.6f)))
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = examDays?.toString() ?: if (examIsOngoing) "考试中" else "—",
+                                    color = orangeInk,
+                                    fontSize = if (examDays != null) 34.sp else 20.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = (-1).sp,
+                                )
+                                Text(
+                                    text = when {
+                                        examDays != null -> "天后开考"
+                                        examIsOngoing -> "祝顺利"
+                                        else -> "时间待定"
+                                    },
+                                    color = orangeInk,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+
+                    if (pendingHomework.isNotEmpty()) {
+                        FrostedCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 18.dp,
+                            tier = model.tier,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("待办作业", color = palette.secondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "全部 ›",
+                                    color = palette.accent,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.journalPress { model.open(Screen.StudyDesk) },
+                                )
+                            }
+                            val shownTasks = pendingHomework.take(4)
+                            shownTasks.forEachIndexed { idx, task ->
+                                val dueInstant = CivilStamp.instant(task.dueISO, model.calendar)
+                                val dueDate = dueInstant?.atZone(model.calendar.zone)?.toLocalDate()
+                                val dayDiff = if (dueDate != null) java.time.temporal.ChronoUnit.DAYS.between(localDate, dueDate) else 0L
+                                val (dueLabel, isUrgent) = when {
+                                    task.done -> "已完成" to false
+                                    dayDiff < 0 -> "已逾期" to true
+                                    dayDiff == 0L -> "今天截止" to true
+                                    dayDiff == 1L -> "明天截止" to true
+                                    else -> "${dayDiff}天后" to false
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .journalPress { model.toggleHomework(task.id) }
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(
+                                                if (task.done) palette.accent else Color.Transparent,
+                                                androidx.compose.foundation.shape.CircleShape,
+                                            )
+                                            .border(
+                                                2.dp,
+                                                palette.accent,
+                                                androidx.compose.foundation.shape.CircleShape,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (task.done) {
+                                            Text("✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
+                                        }
+                                    }
+                                    Text(
+                                        text = if (task.courseName.isNotBlank()) "${task.courseName} · ${task.title}" else task.title,
+                                        color = if (task.done) palette.secondary else palette.ink,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    StatusPill(
+                                        text = dueLabel,
+                                        containerColor = if (isUrgent) palette.courseBg("orange") else palette.hero,
+                                        contentColor = if (isUrgent) palette.courseInk("orange") else palette.accentInk,
+                                    )
+                                }
+                                if (idx < shownTasks.lastIndex) {
+                                    Box(Modifier.fillMaxWidth().height(1.dp).background(palette.line.copy(alpha = 0.6f)))
+                                }
                             }
                         }
                     }
@@ -1694,9 +1644,29 @@ private fun CourseDetailContent(
     var moveWeekday by remember(item?.id) { mutableIntStateOf(item?.weekday ?: 1) }
     var movePeriod by remember(item?.id) { mutableIntStateOf(item?.startPeriod ?: 1) }
     var showAddHomework by remember { mutableStateOf(false) }
-    var showAdvanced by remember { mutableStateOf(false) }
+    var showMoveDialog by remember { mutableStateOf(false) }
     var showCancelSessions by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("确认删除「${course.name}」？", fontWeight = FontWeight.Bold) },
+            text = { Text("删除后可在「我的 → 课表数据 → 撤销」恢复最近一次操作。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    model.deleteCourse(course.id)
+                    onClose()
+                }) { Text("删除", color = Color(0xFFFF3B30), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("取消") }
+            },
+        )
+    }
 
     if (showCancelSessions) {
         CancelSessionsDialog(
@@ -1705,6 +1675,35 @@ private fun CourseDetailContent(
             initialMeetingId = item?.meetingID ?: course.meetings.firstOrNull()?.id,
             onDismiss = { showCancelSessions = false },
         )
+    }
+
+    if (showMoveDialog && item != null) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { showMoveDialog = false }) {
+            Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = palette.card)) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("调整上课时间", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = palette.ink)
+                    Stepper("星期 ${ScheduleCopy.weekdayName(moveWeekday)}", { moveWeekday = (moveWeekday - 1).coerceAtLeast(1) }, { moveWeekday = (moveWeekday + 1).coerceAtMost(7) })
+                    Stepper("开始节次 第 $movePeriod 节", { movePeriod = (movePeriod - 1).coerceAtLeast(1) }, { movePeriod = (movePeriod + 1).coerceAtMost(model.document.semester.periods.size) })
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            model.moveThisWeek(item, moveWeekday, movePeriod)
+                            showMoveDialog = false
+                        }, modifier = Modifier.weight(1f)) { Text("只改本周") }
+                        Button(onClick = {
+                            model.moveMeeting(item.courseID, item.meetingID, moveWeekday, movePeriod)
+                            showMoveDialog = false
+                        }, modifier = Modifier.weight(1f)) { Text("调整整学期") }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(onClick = {
+                            model.clearThisWeek(item)
+                            showMoveDialog = false
+                        }) { Text("恢复本周原时间") }
+                        TextButton(onClick = { showMoveDialog = false }) { Text("关闭") }
+                    }
+                }
+            }
+        }
     }
 
     if (showAddHomework) {
@@ -1730,12 +1729,20 @@ private fun CourseDetailContent(
         }
     }
 
-    val weekdaysText = course.meetings.map { ScheduleCopy.weekdayName(it.weekday) }.distinct().joinToString("、")
     val cBg = palette.courseBg(course.colorID)
     val cInk = palette.courseInk(course.colorID)
     val leadMinutes = CourseReminder.effectiveLead(course.reminderLeadMinutes, model.document.semester.defaultReminderMinutes)
+    val nextOcc = model.nextOccurrenceFor(course.id)
+    val totalWeeks = course.weeks.size.coerceAtLeast(1)
+    val currentWeek = model.weekIndex()
+    val finishedWeeks = course.weeks.count { it < currentWeek }
+    val progress = (finishedWeeks.toFloat() / totalWeeks.toFloat()).coerceIn(0f, 1f)
+    val locationText = (item?.location ?: course.location).ifBlank {
+        course.meetings.map { it.location.trim() }.filter { it.isNotBlank() }.distinct().joinToString(" / ")
+    }.ifBlank { "未设教室" }
+    val roomPin = model.document.rooms.firstOrNull { it.name == course.location }
+    val roomCalibrated = com.classday.app.core.MapLinks.hasPreciseQuery(course.location, roomPin)
 
-    // 同名考试里优先显示正在考或下一场；都已结束才显示最近结束的那场，并标「已结束」。
     val courseExamBuckets = ExamTimeline.classify(
         model.document.exams.filter {
             it.courseName.contains(course.name, ignoreCase = true) || course.name.contains(it.courseName, ignoreCase = true)
@@ -1747,344 +1754,485 @@ private fun CourseDetailContent(
         !it.done && (it.courseName.equals(course.name, ignoreCase = true) || it.courseName.contains(course.name, ignoreCase = true))
     }
 
-    val statusPillText = if (item != null) {
-        when {
-            item.startEpochMillis <= nowMillis && nowMillis < item.endEpochMillis ->
-                "正在上课 · 还剩 ${CountdownCopy.remaining(item.endEpochMillis, nowMillis)}"
-            item.startEpochMillis > nowMillis ->
-                "${CountdownCopy.remaining(item.startEpochMillis, nowMillis)}后上课"
-            else -> "${ScheduleCopy.weekdayName(item.weekday)} ${item.timeText}"
-        }
-    } else {
-        ScheduleCopy.weekList(course.weeks)
-    }
-
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp)
-            .padding(top = if (inSheet) 4.dp else 12.dp, bottom = 36.dp),
+            .padding(horizontal = 16.dp)
+            .padding(top = if (inSheet) 4.dp else 10.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!inSheet) {
-            PageTitle(course.name, onClose)
-        }
-
-        // Top Header: 62dp CourseGlyphTile + Course Name + Teacher / Weekdays / Weeks
+        // Top Bar: Back + Title + '⋯' More Menu
         Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            CourseGlyphTile(
-                name = course.name,
-                colorID = course.colorID,
-                size = 62.dp,
-                cornerRadius = 20.dp,
-                fontSize = 28.sp,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = course.name,
-                    color = palette.ink,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Black,
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!inSheet) {
+                    CircleActionBtn(label = "‹", size = 36.dp, fontSize = 20.sp, contentDescription = "返回", onClick = onClose)
+                }
+                Text("课程详情", color = palette.ink, fontSize = 18.sp, fontWeight = FontWeight.Black)
+            }
+            Box {
+                CircleActionBtn(
+                    label = "⋯",
+                    size = 36.dp,
+                    fontSize = 18.sp,
+                    contentDescription = "更多操作",
+                    onClick = { showMenu = true },
                 )
+                androidx.compose.material3.DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false },
+                ) {
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("编辑课程") },
+                        onClick = {
+                            showMenu = false
+                            model.open(Screen.Editor(course.id))
+                        },
+                    )
+                    if (item != null) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("调整时间") },
+                            onClick = {
+                                showMenu = false
+                                showMoveDialog = true
+                            },
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("仅本周取消") },
+                            onClick = {
+                                showMenu = false
+                                model.cancelThisWeek(item)
+                            },
+                        )
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("本周推迟 10 分钟") },
+                            onClick = {
+                                showMenu = false
+                                model.delayThisWeek(item)
+                            },
+                        )
+                    }
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = {
+                            val cancelCount = model.cancelledOverrides(course.id).size
+                            Text(if (cancelCount > 0) "设置某周某节不上（已设 $cancelCount）" else "设置某周某节不上")
+                        },
+                        onClick = {
+                            showMenu = false
+                            showCancelSessions = true
+                        },
+                    )
+                    if (course.location.isNotBlank()) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text("导航到教室") },
+                            onClick = {
+                                showMenu = false
+                                Maps.open(
+                                    context = context,
+                                    location = course.location,
+                                    pin = roomPin,
+                                    onBindQuery = { model.bindRoomQuery(course.location, it) },
+                                    onError = { model.banner = it },
+                                )
+                            },
+                        )
+                    }
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text("删除课程", color = Color(0xFFFF3B30), fontWeight = FontWeight.Bold) },
+                        onClick = {
+                            showMenu = false
+                            showDeleteConfirm = true
+                        },
+                    )
+                }
+            }
+        }
+
+        // Visual Hero Card
+        val heroShape = RoundedCornerShape(24.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(heroShape)
+                .background(
+                    brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                        colors = listOf(cBg, if (palette.isDark) cBg.copy(alpha = 0.7f) else palette.card),
+                    ),
+                    shape = heroShape,
+                )
+                .border(1.dp, palette.frostedBorder, heroShape)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                CourseGlyphTile(
+                    name = course.name,
+                    colorID = course.colorID,
+                    size = 58.dp,
+                    cornerRadius = 18.dp,
+                    fontSize = 26.sp,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = course.name,
+                        color = palette.ink,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Black,
+                    )
+                    Text(
+                        text = listOfNotNull(
+                            ScheduleCopy.weekList(course.weeks).takeIf { it.isNotBlank() },
+                            course.kind.takeIf { it.isNotBlank() },
+                            course.credits?.takeIf { it > 0.0 }?.let {
+                                if (it % 1.0 == 0.0) "${it.toInt()} 学分" else "${"%.1f".format(it)} 学分"
+                            },
+                        ).joinToString(" · "),
+                        color = palette.secondary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+            if (item != null) {
+                val pillText = when {
+                    item.startEpochMillis <= nowMillis && nowMillis < item.endEpochMillis ->
+                        "正在上课 · 还剩 ${CountdownCopy.remaining(item.endEpochMillis, nowMillis)}"
+                    item.startEpochMillis > nowMillis ->
+                        "${CountdownCopy.remaining(item.startEpochMillis, nowMillis)}后上课"
+                    else -> "${ScheduleCopy.weekdayName(item.weekday)} ${item.timeText}"
+                }
+                StatusPill(
+                    text = pillText,
+                    containerColor = if (palette.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.8f),
+                    contentColor = cInk,
+                )
+            }
+        }
+
+        // BigFact + Semester Progress Card
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FrostedCard(
+                modifier = Modifier.weight(1f),
+                cornerRadius = 18.dp,
+                tier = model.tier,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+            ) {
+                Text("下一次上课", color = palette.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                val nextLabel = if (nextOcc != null) {
+                    val zone = model.calendar.zone
+                    val z = Instant.ofEpochMilli(nextOcc.startEpochMillis).atZone(zone)
+                    val today = LocalDate.now(zone)
+                    val clock = "%02d:%02d".format(z.hour, z.minute)
+                    when (z.toLocalDate()) {
+                        today -> "今天 $clock"
+                        today.plusDays(1) -> "明天 $clock"
+                        else -> "${ScheduleCopy.weekdayName(nextOcc.weekday)} $clock"
+                    }
+                } else {
+                    "本学期已结课"
+                }
                 Text(
-                    text = listOfNotNull(
-                        course.teacher.takeIf { it.isNotBlank() },
-                        weekdaysText.takeIf { it.isNotBlank() }?.let { "每$it" },
-                        ScheduleCopy.weekList(course.weeks),
-                    ).joinToString(" · "),
-                    color = palette.secondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = nextLabel,
+                    color = palette.ink,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            FrostedCard(
+                modifier = Modifier.weight(1f),
+                cornerRadius = 18.dp,
+                tier = model.tier,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("学期进度", color = palette.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "$finishedWeeks / $totalWeeks 周",
+                            color = palette.ink,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(38.dp)) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.size(38.dp),
+                            color = cInk,
+                            trackColor = palette.line,
+                            strokeWidth = 4.dp,
+                        )
+                        Text("${(progress * 100).toInt()}%", color = palette.ink, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // 7-Day Week Strip
+        val activeWeekdays = course.meetings.map { it.weekday }.toSet()
+        FrostedCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 18.dp,
+            tier = model.tier,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val labels = listOf("一", "二", "三", "四", "五", "六", "日")
+                (1..7).forEach { wd ->
+                    val hasClass = wd in activeWeekdays
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(if (hasClass) cInk else palette.elevated),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = labels[wd - 1],
+                            color = if (hasClass) Color.White else palette.secondary,
+                            fontSize = 13.sp,
+                            fontWeight = if (hasClass) FontWeight.Black else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Location & Teacher Cards
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FrostedCard(
+                modifier = Modifier.weight(1f),
+                cornerRadius = 18.dp,
+                tier = model.tier,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+                onClick = if (course.location.isNotBlank()) {
+                    {
+                        Maps.open(
+                            context = context,
+                            location = course.location,
+                            pin = roomPin,
+                            onBindQuery = { model.bindRoomQuery(course.location, it) },
+                            onError = { model.banner = it },
+                        )
+                    }
+                } else null,
+            ) {
+                Text("上课教室", color = palette.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = locationText,
+                    color = palette.ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                if (course.location.isNotBlank()) {
+                    Text(
+                        text = if (roomCalibrated) "已校准 · 点击导航 ›" else "点此校准并导航 ›",
+                        color = if (roomCalibrated) palette.secondary else palette.accent,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            FrostedCard(
+                modifier = Modifier.weight(1f),
+                cornerRadius = 18.dp,
+                tier = model.tier,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+            ) {
+                Text("授课教师", color = palette.secondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = course.teacher.ifBlank { "未填写" },
+                    color = palette.ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
         }
 
-        // Status Pills Row
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // Schedule Card (Meetings)
+        FrostedCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 18.dp,
+            tier = model.tier,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
         ) {
-            StatusPill(
-                text = statusPillText,
-                containerColor = cBg,
-                contentColor = cInk,
-            )
-            if (item != null) {
-                StatusPill(
-                    text = "第 ${item.startPeriod}–${item.endPeriod} 节",
-                    containerColor = palette.elevated,
-                    contentColor = palette.ink,
-                )
-            }
-            if (course.kind.isNotBlank()) {
-                StatusPill(
-                    text = course.kind,
-                    containerColor = palette.elevated,
-                    contentColor = palette.ink,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        // Key-Value Rows: 时间 / 教室 / 考试 / 作业
-        DetailKvRow(
-            label = "时间",
-            value = item?.let { "${it.timeText}${if (it.parityLabel.isNotBlank()) " · ${it.parityLabel}" else ""}" } ?: "未安排",
-            valueColor = palette.ink,
-        )
-        DetailKvRow(
-            label = "教室",
-            value = (item?.location ?: course.location).ifBlank { "未设教室" },
-            valueColor = palette.ink,
-        )
-        val examValue = if (matchingExam != null) {
-            val inst = CivilStamp.instant(matchingExam.startISO, model.calendar)
-            val z = inst?.atZone(model.calendar.zone)
-            val days = ExamTimeline.daysUntilStart(inst?.toEpochMilli(), nowMillis)
-            val status = when {
-                days != null -> "$days 天后"
-                matchingExam in courseExamBuckets.ongoing -> "考试中"
-                matchingExam in courseExamBuckets.past -> "已结束"
-                else -> "时间待定"
-            }
-            if (z != null) {
-                "${z.year}-${"%02d".format(z.monthValue)}-${"%02d".format(z.dayOfMonth)} ${"%02d:%02d".format(z.hour, z.minute)} · $status"
+            Text("排课安排", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Black)
+            if (course.meetings.isEmpty()) {
+                Text("尚未安排具体上课节次", color = palette.secondary, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
             } else {
-                "${matchingExam.startISO} · $status"
-            }
-        } else {
-            "暂无安排"
-        }
-        DetailKvRow(
-            label = "考试",
-            value = examValue,
-            valueColor = if (matchingExam != null) palette.courseInk("orange") else palette.secondary,
-        )
-        val hwValue = if (matchingHomework.isNotEmpty()) {
-            val firstHw = matchingHomework.first()
-            val dueInst = CivilStamp.instant(firstHw.dueISO, model.calendar)
-            val dueDate = dueInst?.atZone(model.calendar.zone)?.toLocalDate()
-            val today = Instant.ofEpochMilli(nowMillis).atZone(model.calendar.zone).toLocalDate()
-            val d = if (dueDate != null) java.time.temporal.ChronoUnit.DAYS.between(today, dueDate) else 0L
-            val suffix = when {
-                d < 0 -> "已逾期"
-                d == 0L -> "今天截止"
-                d == 1L -> "明天截止"
-                else -> "${d}天后截止"
-            }
-            "${firstHw.title}（$suffix）"
-        } else {
-            "暂无待办"
-        }
-        DetailKvRow(
-            label = "作业",
-            value = hwValue,
-            valueColor = if (matchingHomework.isNotEmpty()) palette.ink else palette.secondary,
-            showDivider = false,
-        )
-
-        if (course.note.isNotBlank()) {
-            Text(course.note, color = palette.secondary, fontSize = 12.5.sp, modifier = Modifier.padding(top = 6.dp))
-        }
-
-        // 教室校准状态：未校准的教室，导航只能靠模糊搜索，这里给它一个显眼入口
-        val roomPin = model.document.rooms.firstOrNull { it.name == course.location }
-        val roomCalibrated = com.classday.app.core.MapLinks.hasPreciseQuery(course.location, roomPin)
-        if (course.location.isNotBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp)
-                    .journalPress {
-                        if (!roomCalibrated) {
-                            Maps.open(
-                                context = context,
-                                location = course.location,
-                                pin = roomPin,
-                                onBindQuery = { model.bindRoomQuery(course.location, it) },
-                                onError = { model.banner = it },
+                course.meetings.forEachIndexed { idx, m ->
+                    if (idx > 0) Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(palette.line))
+                    val pStart = model.document.semester.periods.getOrNull(m.startPeriod - 1)
+                    val pEnd = model.document.semester.periods.getOrNull(m.endPeriod - 1)
+                    val timeRange = if (pStart != null && pEnd != null) "${pStart.start}–${pEnd.end}" else ""
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = if (idx == 0) 6.dp else 0.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${ScheduleCopy.weekdayName(m.weekday)} 第 ${m.startPeriod}–${m.endPeriod} 节",
+                                color = palette.ink,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
                             )
+                            val ruleParity = model.document.scheduleContext.parity(m.id)
+                                .takeIf { it != com.classday.app.core.WeekParity.any }
+                                ?.title
+                            val sub = listOfNotNull(
+                                timeRange.takeIf { it.isNotBlank() },
+                                m.location.takeIf { it.isNotBlank() },
+                                ruleParity,
+                            ).joinToString(" · ")
+                            if (sub.isNotBlank()) {
+                                Text(sub, color = palette.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                            }
                         }
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (roomCalibrated) "✅ 教室已校准，可直接导航" else "🎯 教室未校准 · 点这里填一次关键词，以后导航更准",
-                    color = if (roomCalibrated) palette.secondary else palette.accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-        }
-        // Row 1 Buttons: 📍 导航到教室 (Primary) + ✏️ 编辑课程 (Secondary)
-        val btnShape = RoundedCornerShape(16.dp)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .journalPress {
-                        val pin = model.document.rooms.firstOrNull { it.name == course.location }
-                        Maps.open(
-                            context = context,
-                            location = course.location,
-                            pin = pin,
-                            onBindQuery = { model.bindRoomQuery(course.location, it) },
-                            onError = { model.banner = it },
-                        )
+                        if (item != null && m.id == item.meetingID) {
+                            TextButton(onClick = { showMoveDialog = true }) { Text("调课", fontSize = 12.sp) }
+                        }
                     }
-                    .clip(btnShape)
-                    .background(palette.accent, btnShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("📍 导航到教室", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
             }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .journalPress { model.open(Screen.Editor(course.id)) }
-                    .clip(btnShape)
-                    .background(palette.segment, btnShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("✏️ 编辑课程", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            if (course.note.isNotBlank()) {
+                Text("备注：${course.note}", color = palette.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
             }
         }
 
-        // Row 2 Buttons: ⏰ 提前 N 分钟提醒 + 📝 加作业
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        // Dedicated Grade Card
+        FrostedCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 18.dp,
+            tier = model.tier,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .journalPress { model.cycleCourseReminder(course.id) }
-                    .clip(btnShape)
-                    .background(palette.elevated, btnShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = if (leadMinutes > 0) "⏰ 提前 $leadMinutes 分钟提醒" else "⏰ 开启课前提醒",
-                    color = palette.ink,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .journalPress { showAddHomework = true }
-                    .clip(btnShape)
-                    .background(palette.elevated, btnShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("📝 加作业", color = palette.ink, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        // Expandable / Full-screen Schedule Adjustments & Grade Prediction (preserves all capabilities)
-        // Expandable / Full-screen Schedule Adjustments & Grade Prediction
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 14.dp)
-                .journalPress { showAdvanced = !showAdvanced },
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (showAdvanced) "收起调课与更多操作" else "调课、停课与成绩录入",
-                color = palette.secondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = if (showAdvanced) "▴" else "▾",
-                color = palette.secondary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-
-        if (showAdvanced || !inSheet) {
-            Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
+                    Text("成绩与预测", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Black)
                     val gradeText = when {
                         course.gradeScheme?.finalGrade != null ->
                             "总成绩 ${"%.1f".format(course.gradeScheme.finalGrade)} / ${"%.0f".format(course.gradeScheme.scale)}"
                         course.grade != null -> "总成绩 ${"%.1f".format(course.grade)}"
-                        course.gradeScheme != null -> "已设成绩构成 · 待填分"
-                        else -> "尚未录入成绩与构成"
+                        course.gradeScheme != null -> "已设评分构成 · 待录入分项成绩"
+                        else -> "尚未录入成绩与评分构成"
                     }
-                    Text(gradeText, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text(gradeText, color = palette.secondary, fontSize = 12.5.sp, modifier = Modifier.padding(top = 3.dp))
                     course.gradeScheme?.normalizedFinal?.let {
-                        Text("折合百分制 ${"%.1f".format(it)}", color = palette.secondary, fontSize = 12.sp)
+                        Text("折合百分制 ${"%.1f".format(it)}", color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Button(onClick = { model.open(Screen.GradePrediction(course.id)) }) {
-                    Text(if (course.gradeScheme == null && course.grade == null) "录入成绩" else "成绩管理")
+                    Text(if (course.gradeScheme == null && course.grade == null) "录入/修改" else "成绩管理")
                 }
             }
+        }
 
-            if (item != null) {
-                Row(
-                    modifier = Modifier.padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(onClick = { model.cancelThisWeek(item) }) { Text("本周停课") }
-                    Button(onClick = { model.delayThisWeek(item) }) { Text("推迟 10 分钟") }
-                    TextButton(onClick = { model.clearThisWeek(item) }) { Text("恢复本周") }
-                }
-                Button(
-                    onClick = { showCancelSessions = true },
-                    modifier = Modifier.padding(top = 6.dp),
-                ) {
-                    val cancelCount = model.cancelledOverrides(course.id).size
-                    Text(if (cancelCount > 0) "设置某周某节不上（已设 $cancelCount 节）" else "设置某周某节不上")
-                }
-                Text("本周调课", fontWeight = FontWeight.Bold, color = palette.ink, modifier = Modifier.padding(top = 8.dp))
-                Stepper("星期 $moveWeekday", { moveWeekday = (moveWeekday - 1).coerceAtLeast(1) }, { moveWeekday = (moveWeekday + 1).coerceAtMost(7) })
-                Stepper("开始节次 $movePeriod", { movePeriod = (movePeriod - 1).coerceAtLeast(1) }, { movePeriod = (movePeriod + 1).coerceAtMost(model.document.semester.periods.size) })
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { model.moveThisWeek(item, moveWeekday, movePeriod) }) { Text("只改本周") }
-                    Button(onClick = { model.moveMeeting(item.courseID, item.meetingID, moveWeekday, movePeriod) }) { Text("调整整学期") }
-                }
-            } else {
-                Button(
-                    onClick = { showCancelSessions = true },
-                    modifier = Modifier.padding(top = 8.dp),
-                ) {
-                    val cancelCount = model.cancelledOverrides(course.id).size
-                    Text(if (cancelCount > 0) "设置某周某节不上（已设 $cancelCount 节）" else "设置某周某节不上")
-                }
-            }
+        // Reminder Card
+        FrostedCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 18.dp,
+            tier = model.tier,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            onClick = { model.cycleCourseReminder(course.id) },
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { model.open(Screen.Editor(course.id)) }) { Text("编辑") }
-                TextButton(onClick = { model.deleteCourse(course.id) }) {
-                    Text("删除课程", color = Color(0xFFFF3B30), fontWeight = FontWeight.Bold)
+                Column {
+                    Text("上课提醒", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (leadMinutes > 0) "提前 $leadMinutes 分钟提醒（点击切换）" else "当前已关闭（点击开启）",
+                        color = palette.secondary,
+                        fontSize = 12.sp,
+                    )
+                }
+                StatusPill(
+                    text = if (leadMinutes > 0) "${leadMinutes}分钟" else "关闭",
+                    containerColor = if (leadMinutes > 0) palette.accent.copy(alpha = 0.14f) else palette.elevated,
+                    contentColor = if (leadMinutes > 0) palette.accent else palette.secondary,
+                )
+            }
+        }
+
+        // Linked Exam & Homework Card
+        if (matchingExam != null || matchingHomework.isNotEmpty()) {
+            FrostedCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                tier = model.tier,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("关联考试与作业", color = palette.ink, fontSize = 15.sp, fontWeight = FontWeight.Black)
+                    TextButton(onClick = { showAddHomework = true }) { Text("+ 加作业", fontSize = 12.sp) }
+                }
+                if (matchingExam != null) {
+                    val inst = CivilStamp.instant(matchingExam.startISO, model.calendar)
+                    val z = inst?.atZone(model.calendar.zone)
+                    val examLine = if (z != null) {
+                        "考试：${z.monthValue}月${z.dayOfMonth}日 ${"%02d:%02d".format(z.hour, z.minute)} · ${ExamCopy.locationLabel(matchingExam.location)}"
+                    } else {
+                        "考试：${matchingExam.startISO}"
+                    }
+                    Text(examLine, color = palette.courseInk("orange"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                matchingHomework.forEach { hw ->
+                    Text("待交作业：${hw.title}（${hw.dueISO.replace('T', ' ')}）", color = palette.ink, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp))
                 }
             }
+        } else {
+            TextButton(onClick = { showAddHomework = true }, modifier = Modifier.align(Alignment.End)) {
+                Text("+ 为这门课添加作业")
+            }
+        }
+
+        // Bottom Primary Edit Button
+        Button(
+            onClick = { model.open(Screen.Editor(course.id)) },
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            Text("编辑课程", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -2421,7 +2569,294 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit) {
 @Composable
 private fun CountdownPage(model: ClassdayModel, now: Long) {
     val palette = rememberIosPalette()
-    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    val currentWeek = model.weekIndex()
+    val allCourses = model.document.courses
+    val courses = allCourses
+        .filter { (it.weeks.maxOrNull() ?: 0) >= currentWeek }
+        .sortedBy { it.name }
+    val duplicates = model.duplicates()
+    val gradedCourses = allCourses.filter { it.grade != null }
+    var deleteTarget by remember { mutableStateOf<Course?>(null) }
+
+    if (deleteTarget != null) {
+        val target = deleteTarget!!
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("确认删除「${target.name}」？", fontWeight = FontWeight.Bold) },
+            text = { Text("删除后可在「我的 → 课表数据 → 撤销」中恢复最近一次操作。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteTarget = null
+                    model.deleteCourse(target.id)
+                }) { Text("删除", color = Color(0xFFFF3B30), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+            },
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 8.dp, bottom = 110.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+            Text(
+                text = "课程",
+                color = palette.ink,
+                fontSize = 27.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.5).sp,
+            )
+            Text(
+                text = "全部课程 · ${courses.size} 门",
+                color = palette.secondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+
+        if (duplicates.isNotEmpty()) {
+            FrostedCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                tier = model.tier,
+                onClick = { model.open(Screen.Merge) },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("⇄", color = palette.accent, fontSize = 18.sp, fontWeight = FontWeight.Black)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("发现 ${duplicates.size} 组同名课程", color = palette.ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                        Text("点击审查并合并周次或教室", color = palette.secondary, fontSize = 12.sp)
+                    }
+                    Text("›", color = palette.secondary, fontSize = 20.sp)
+                }
+            }
+        }
+
+        if (gradedCourses.isNotEmpty()) {
+            val weightedAvg = model.weightedScoreAverage
+            val gpaAvg = model.gpaAverage
+            val earnedCredits = model.earnedCredits
+            val cardShape = RoundedCornerShape(22.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(cardShape)
+                    .background(
+                        brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                            colors = listOf(Color(0xFF1E2235), Color(0xFF282E4A)),
+                        ),
+                        shape = cardShape,
+                    )
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "本学期成绩汇总",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "已录入 ${gradedCourses.size} 门",
+                        color = Color.White.copy(alpha = 0.56f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("加权均分", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+                        Text(
+                            text = weightedAvg?.let { "%.1f".format(it) } ?: "—",
+                            color = Color.White,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                        )
+                    }
+                    Box(Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.14f)))
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("GPA", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+                        Text(
+                            text = gpaAvg?.let { "%.2f".format(it) } ?: "—",
+                            color = Color.White,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                        )
+                    }
+                    Box(Modifier.width(1.dp).height(30.dp).background(Color.White.copy(alpha = 0.14f)))
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                        Text("已获学分", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
+                        Text(
+                            text = if (earnedCredits > 0.0) {
+                                if (earnedCredits % 1.0 == 0.0) "${earnedCredits.toInt()}" else "%.1f".format(earnedCredits)
+                            } else "—",
+                            color = Color.White,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Black,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (allCourses.isEmpty()) {
+            FrostedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, tier = model.tier) {
+                Text("还没有课程，可到「我的 → 课表数据」导入，或在周览页新建。", color = palette.secondary, fontSize = 13.5.sp)
+            }
+        } else if (courses.isEmpty()) {
+            FrostedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, tier = model.tier) {
+                Text("本学期课程已全部结课。", color = palette.secondary, fontSize = 13.5.sp)
+            }
+        } else {
+            courses.forEach { course ->
+                val room = course.location.trim().ifEmpty {
+                    course.meetings.map { it.location.trim() }.filter { it.isNotBlank() }.distinct().joinToString(" / ")
+                }
+                val metaParts = buildList {
+                    if (room.isNotBlank()) add(room)
+                    if (course.teacher.isNotBlank()) add(course.teacher)
+                    val weekRange = ScheduleCopy.weekList(course.weeks)
+                    if (weekRange.isNotBlank()) add(weekRange)
+                }
+                val next = model.nextOccurrenceFor(course.id)
+                SwipeRevealItem(
+                    key = course.id,
+                    onEdit = { model.open(Screen.Editor(course.id)) },
+                    onDelete = { deleteTarget = course },
+                ) {
+                    FrostedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp,
+                        tier = model.tier,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        onClick = { model.open(Screen.Detail(course.id, null, currentWeek)) },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CourseGlyphTile(
+                                name = course.name,
+                                colorID = course.colorID,
+                                size = 44.dp,
+                                cornerRadius = 14.dp,
+                                fontSize = 18.sp,
+                            )
+                            Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = course.name,
+                                        color = palette.ink,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    val courseGrade = course.grade
+                                    if (courseGrade != null) {
+                                        StatusPill(
+                                            text = "%.0f分".format(courseGrade),
+                                            containerColor = palette.accent.copy(alpha = 0.14f),
+                                            contentColor = palette.accent,
+                                        )
+                                    }
+                                    val courseCredits = course.credits
+                                    if (courseCredits != null && courseCredits > 0.0) {
+                                        val cLabel = if (courseCredits % 1.0 == 0.0) "${courseCredits.toInt()}学分" else "${"%.1f".format(courseCredits)}学分"
+                                        StatusPill(
+                                            text = cLabel,
+                                            containerColor = palette.elevated,
+                                            contentColor = palette.secondary,
+                                        )
+                                    }
+                                }
+                                if (metaParts.isNotEmpty()) {
+                                    Text(
+                                        text = metaParts.joinToString(" · "),
+                                        color = palette.secondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 3.dp),
+                                    )
+                                }
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                modifier = Modifier.padding(start = 8.dp),
+                            ) {
+                                Text("下一次", color = palette.secondary, fontSize = 11.sp)
+                                if (next != null) {
+                                    val zone = model.calendar.zone
+                                    val whenZ = java.time.Instant.ofEpochMilli(next.startEpochMillis).atZone(zone)
+                                    val date = whenZ.toLocalDate()
+                                    val today = java.time.LocalDate.now(zone)
+                                    val clock = "%02d:%02d".format(whenZ.hour, whenZ.minute)
+                                    val label = when {
+                                        date == today -> "今天 $clock"
+                                        date == today.plusDays(1) -> "明天 $clock"
+                                        else -> "${ScheduleCopy.weekdayName(next.weekday)} $clock"
+                                    }
+                                    Text(label, color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                } else {
+                                    Text("已结课", color = palette.secondary, fontSize = 12.sp)
+                                }
+                            }
+                            Text("›", color = palette.secondary, fontSize = 20.sp, modifier = Modifier.padding(start = 6.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudyDeskPage(model: ClassdayModel, now: Long) {
+    StudyDeskContent(model = model, now = now, title = "学习", initialTab = 0)
+}
+
+@Composable
+private fun StudyExamsPage(model: ClassdayModel, now: Long) {
+    StudyDeskContent(model = model, now = now, title = "考试与作业", initialTab = 0)
+}
+
+@Composable
+private fun StudyDeskContent(model: ClassdayModel, now: Long, title: String, initialTab: Int) {
+    val palette = rememberIosPalette()
+    var tabIndex by rememberSaveable { mutableIntStateOf(initialTab) }
     var showExam by remember { mutableStateOf(false) }
     var showWork by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
@@ -2467,8 +2902,8 @@ private fun CountdownPage(model: ClassdayModel, now: Long) {
             Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = palette.card)) {
                 Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(16.dp)) {
                     Text(if (editingWork == null) "添加作业" else "编辑作业", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    WorkForm(editingWork, onCancel = { showWork = false }) { course, title, due ->
-                        val saved = model.saveHomework(editingWork, course, title, due)
+                    WorkForm(editingWork, onCancel = { showWork = false }) { course, titleText, due ->
+                        val saved = model.saveHomework(editingWork, course, titleText, due)
                         if (saved) showWork = false
                         saved
                     }
@@ -2490,27 +2925,17 @@ private fun CountdownPage(model: ClassdayModel, now: Long) {
             .padding(top = 8.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Header: Title + Subtitle + Top-Right '+' Button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "课程",
-                    color = palette.ink,
-                    fontSize = 27.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-0.5).sp,
-                )
-                Text(
-                    text = "全部课程、考试、作业和成绩",
-                    color = palette.secondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircleActionBtn(label = "‹", size = 36.dp, fontSize = 20.sp, contentDescription = "返回", onClick = model::back)
+                Column {
+                    Text(title, color = palette.ink, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                    Text("考试倒计时、作业清单与期末试算", color = palette.secondary, fontSize = 12.sp)
+                }
             }
             Box {
                 CircleActionBtn(
@@ -2556,9 +2981,8 @@ private fun CountdownPage(model: ClassdayModel, now: Long) {
             }
         }
 
-        // 3-Segment Control: 考试 / 作业 · N / 成绩
         IosSegmentedControl(
-            items = listOf("全部课程", "考试", "作业 · $pendingHwCount", "成绩"),
+            items = listOf("考试", "作业 · $pendingHwCount", "成绩预测"),
             selectedIndex = tabIndex,
             onSelect = {
                 tabIndex = it
@@ -2569,14 +2993,9 @@ private fun CountdownPage(model: ClassdayModel, now: Long) {
 
         when (tabIndex) {
             0 -> {
-                // All Courses Segment
-                CourseListSection(model, palette)
-            }
-            1 -> {
-                // Exams Segment
                 if (model.document.exams.isEmpty()) {
                     FrostedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, tier = model.tier) {
-                        Text("还没有考试，可手动添加或到「我的 → 数据」导入日历文件。", color = palette.secondary, fontSize = 13.5.sp)
+                        Text("还没有考试，可手动添加或到「我的 → 课表数据」导入日历文件。", color = palette.secondary, fontSize = 13.5.sp)
                         TextButton(onClick = { editingExam = null; showExam = true }) {
                             Text("添加考试", fontWeight = FontWeight.Bold)
                         }
@@ -2593,7 +3012,6 @@ private fun CountdownPage(model: ClassdayModel, now: Long) {
                     } else {
                         val nearestStart = CivilStamp.instant(nearest.startISO, model.calendar)
                         val nearestEnd = CivilStamp.instant(nearest.endISO, model.calendar)
-                        // focus 只会是进行中或未开始的考试，不再把已结束考试压成「0 天 0 小时」。
                         val nearestOngoing = nearest in examBuckets.ongoing
                         val totalHours = nearestStart?.toEpochMilli()?.takeIf { it > now }?.let { (it - now) / 3_600_000L }
                         val zStart = nearestStart?.atZone(model.calendar.zone)
@@ -2703,10 +3121,8 @@ private fun CountdownPage(model: ClassdayModel, now: Long) {
                                 }
                             }
                         }
-
                     }
 
-                    // 待考在前（标题「接下来」），已结束的单独列在「已结束」下，不再混进待考。
                     val pendingCount = examBuckets.laterPending.size
                     val listedExams = examBuckets.laterPending + examBuckets.past
                     if (listedExams.isNotEmpty()) {
@@ -2811,7 +3227,6 @@ private fun CountdownPage(model: ClassdayModel, now: Long) {
             }
 
             1 -> {
-                // Homework Segment
                 if (model.document.homework.isEmpty()) {
                     FrostedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, tier = model.tier) {
                         Text("暂无作业，先添加一项截止任务。", color = palette.secondary, fontSize = 13.5.sp)
@@ -2899,7 +3314,6 @@ private fun CountdownPage(model: ClassdayModel, now: Long) {
             }
 
             else -> {
-                // Grades & Prediction Segment
                 FrostedCard(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 20.dp,
@@ -2907,13 +3321,13 @@ private fun CountdownPage(model: ClassdayModel, now: Long) {
                 ) {
                     Text("成绩与期末预测", color = palette.ink, fontSize = 16.sp, fontWeight = FontWeight.Black)
                     Text(
-                        text = "选择已有评分规则的课程，录入分项成绩后试算目标。导入、分享和课表库统一到「我的 → 数据」。",
+                        text = "选择已有评分规则的课程，录入分项成绩后试算目标。",
                         color = palette.secondary,
                         fontSize = 12.5.sp,
                         modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
                     )
                     Button(onClick = { model.open(Screen.StudyGrades) }) {
-                        Text("期末成绩预测", fontWeight = FontWeight.Bold)
+                        Text("打开全部成绩预测", fontWeight = FontWeight.Bold)
                     }
                 }
                 val schemeCourses = model.document.courses.filter { it.gradeScheme != null || it.grade != null }
@@ -3109,11 +3523,6 @@ private fun GradePredictionPage(model: ClassdayModel, courseId: String) {
 private fun SettingsHome(model: ClassdayModel) {
     val palette = rememberIosPalette()
     val semester = model.document.semester
-    val courseCount = model.document.courses.size
-    val weeklyPeriods = model.document.courses.sumOf { c ->
-        c.meetings.sumOf { (it.endPeriod - it.startPeriod + 1).coerceAtLeast(1) }
-    }
-    val currentWeek = model.calendar.weekIndex(LocalDate.now(model.calendar.zone), semester) ?: 1
 
     Column(
         modifier = Modifier
@@ -3121,7 +3530,7 @@ private fun SettingsHome(model: ClassdayModel) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(top = 8.dp, bottom = 110.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
             text = "我的",
@@ -3131,62 +3540,22 @@ private fun SettingsHome(model: ClassdayModel) {
             letterSpacing = (-0.5).sp,
         )
 
-        // Top Semester Overview Card
-        FrostedCard(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 22.dp,
-            tier = model.tier,
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            onClick = { model.open(Screen.SemesterEdit) },
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                val tileShape = RoundedCornerShape(18.dp)
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(tileShape)
-                        .background(
-                            brush = androidx.compose.ui.graphics.Brush.linearGradient(
-                                colors = listOf(Color(0xFF3A6BFF), Color(0xFF6C8CFF)),
-                            ),
-                            shape = tileShape,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("课", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = semester.shortName.ifBlank { semester.name },
-                        color = palette.ink,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Black,
-                    )
-                    Text(
-                        text = "$courseCount 门课 · 每周 $weeklyPeriods 节 · 第 $currentWeek / ${semester.totalWeeks} 周",
-                        color = palette.secondary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 3.dp),
-                    )
-                }
-                Text("›", color = palette.secondary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        // 外观 Group
-        SettingsGroupSection(title = "外观", tier = model.tier) {
+        // 顶部双行卡（完全对齐 iOS SettingsView：主题 + 学习）
+        SettingsGroupSection(title = "", tier = model.tier) {
             MeSettingsRow(
                 icon = "🎨",
                 iconBg = palette.courseBg("purple"),
-                title = "主题与性能",
+                title = "主题",
                 value = model.theme.name,
-                showDivider = false,
                 onClick = { model.open(Screen.Appearance) },
+            )
+            MeSettingsRow(
+                icon = "📥",
+                iconBg = palette.courseBg("blue"),
+                title = "学习",
+                value = "考试 / 作业 / 预测",
+                showDivider = false,
+                onClick = { model.open(Screen.StudyDesk) },
             )
         }
 
@@ -3203,14 +3572,14 @@ private fun SettingsHome(model: ClassdayModel) {
                 icon = "📅",
                 iconBg = palette.courseBg("green"),
                 title = "学期",
-                value = "${semester.totalWeeks} 周",
+                value = "${semester.shortName} · ${semester.totalWeeks} 周",
                 onClick = { model.open(Screen.SemesterEdit) },
             )
             MeSettingsRow(
                 icon = "🏖",
                 iconBg = palette.courseBg("orange"),
                 title = "假期与不上课时段",
-                value = if (semester.holidays.isNotEmpty()) "${semester.holidays.size} 项" else "",
+                value = if (semester.holidays.isNotEmpty()) "${semester.holidays.size} 项" else "未设置",
                 showDivider = false,
                 onClick = { model.open(Screen.Holidays) },
             )
@@ -3232,7 +3601,7 @@ private fun SettingsHome(model: ClassdayModel) {
                 icon = "💾",
                 iconBg = palette.courseBg("blue"),
                 title = "数据",
-                value = "导入 / 导出",
+                value = "本地存储",
                 onClick = { model.open(Screen.DataPage) },
             )
             MeSettingsRow(
@@ -3246,7 +3615,7 @@ private fun SettingsHome(model: ClassdayModel) {
                 icon = "ℹ️",
                 iconBg = palette.elevated,
                 title = "关于",
-                value = "v${com.classday.app.BuildConfig.VERSION_NAME}",
+                value = "版本 ${com.classday.app.BuildConfig.VERSION_NAME}",
                 showDivider = false,
                 onClick = { model.open(Screen.About) },
             )
@@ -3262,13 +3631,15 @@ private fun SettingsGroupSection(
 ) {
     val palette = rememberIosPalette()
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            color = palette.secondary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
-        )
+        if (title.isNotEmpty()) {
+            Text(
+                text = title,
+                color = palette.secondary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+            )
+        }
         FrostedCard(
             modifier = Modifier.fillMaxWidth(),
             cornerRadius = 20.dp,
@@ -4136,77 +4507,6 @@ private fun parseWeeksText(raw: String): List<Int> {
         }
     }
     return weeks.sorted()
-}
-/** 全部课程：与 iOS 的「课程」页一致，按名字排序，点进去是课程详情。 */
-@Composable
-private fun CourseListSection(model: ClassdayModel, palette: IosPalette) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val currentWeek = model.weekIndex()
-    val allCourses = model.document.courses
-    // 已结束的课程（所有周次都在当前周之前）不再出现在列表里。
-    val activeCourses = allCourses.filter { (it.weeks.maxOrNull() ?: 0) >= currentWeek }
-    val courses = activeCourses
-        .filter { query.isBlank() || it.name.contains(query, ignoreCase = true) || it.teacher.contains(query, ignoreCase = true) }
-        .sortedBy { it.name }
-    if (allCourses.isEmpty()) {
-        FrostedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, tier = model.tier) {
-            Text("还没有课程，可到「我的 → 数据」导入，或在课表页新建。", color = palette.secondary, fontSize = 13.5.sp)
-        }
-        return
-    }
-    OutlinedTextField(
-        value = query,
-        onValueChange = { query = it },
-        label = { Text("搜索课程 / 教师", fontSize = 12.sp) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Text("共 ${activeCourses.size} 门", color = palette.secondary, fontSize = 12.sp)
-    courses.forEach { course ->
-        FrostedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, tier = model.tier) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .journalPress {
-                        model.open(Screen.Detail(course.id, null, model.weekIndex()))
-                    }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CourseGlyphTile(name = course.name, colorID = course.colorID, size = 46.dp)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(course.name, color = palette.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val room = course.location.trim().ifEmpty {
-                        course.meetings.map { it.location.trim() }.filter { it.isNotBlank() }.distinct().joinToString(" / ")
-                    }
-                    if (room.isNotBlank()) {
-                        Text(room, color = palette.secondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                val next = model.nextOccurrenceFor(course.id)
-                Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
-                    Text("下一次", color = palette.secondary, fontSize = 11.sp)
-                    if (next != null) {
-                        val zone = model.calendar.zone
-                        val when_ = java.time.Instant.ofEpochMilli(next.startEpochMillis).atZone(zone)
-                        val date = when_.toLocalDate()
-                        val today = java.time.LocalDate.now(zone)
-                        val clock = "%02d:%02d".format(when_.hour, when_.minute)
-                        val label = when {
-                            date == today -> "今天 $clock"
-                            date == today.plusDays(1) -> "明天 $clock"
-                            else -> "${ScheduleCopy.weekdayName(next.weekday)} $clock"
-                        }
-                        Text(label, color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-                Text("›", color = palette.secondary, fontSize = 20.sp, modifier = Modifier.padding(start = 6.dp))
-            }
-        }
-    }
-    if (courses.isEmpty()) {
-        Text("没有匹配的课程", color = palette.secondary, fontSize = 13.sp)
-    }
 }
 @Composable
 private fun MergePage(model: ClassdayModel) {
